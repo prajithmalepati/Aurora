@@ -22,7 +22,7 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
     setBusy(true)
     try {
       const data = await api.get<{ exported_at?: string }>("/tags/export")
-      saveFile(`aurora-tags-${(data.exported_at ?? new Date().toISOString()).slice(0, 10)}.json`, new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }))
+      await saveFile(`aurora-tags-${(data.exported_at ?? new Date().toISOString()).slice(0, 10)}.json`, new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }))
     } catch (e) {
       toast.error(saying(e, "The tags could not be saved"))
     } finally {
@@ -62,11 +62,10 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
 
   return {
     settings: [
-      // the window of a phone saves no files
-      ...(onAndroid ? [] : [{
-        id: "tags-save", group: "folders" as const, more: true, name: "Save your tags to a file", line: "For a new computer, or to be safe.", words: "export backup portable",
+      {
+        id: "tags-save", group: "folders", more: true, name: "Save your tags to a file", line: "For a new computer, or to be safe.", words: "export backup portable",
         control: <Action busy={busy} onClick={() => void save()}>Save</Action>, press: () => void save(),
-      }]),
+      },
       {
         id: "tags-read", group: "folders", more: true, name: "Bring tags back from a file", line: "You see what would be added before anything changes.",
         words: "import restore portable", control: <Action busy={busy} onClick={() => input.current?.click()}>Choose a file</Action>, press: () => input.current?.click(),
@@ -74,7 +73,7 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
     ],
     dialogs: (
       <>
-        <input ref={input} type="file" accept=".json,application/json" className="hidden" onChange={read} />
+        <input ref={input} type="file" accept={onAndroid ? undefined : ".json,application/json"} className="hidden" onChange={read} />
         <TagImportDialog open={file !== null} preview={file?.preview ?? null} applying={applying} onApply={() => void apply()} onCancel={() => setFile(null)} />
       </>
     ),

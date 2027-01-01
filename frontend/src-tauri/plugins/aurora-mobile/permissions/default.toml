@@ -12,4 +12,5 @@ permissions = [
   "allow-player-set",
   "allow-player-state",
   "allow-player-ack",
+  "allow-save-file",
 ]

@@ -1,6 +1,7 @@
 /* "Looking back" as a picture to keep or to show around: the sky and the covers are drawn by the app's own scene. */
 import logo from "@/assets/logo.svg"
 import { count, howLong, type HeardArtist, type LookingBack, type Period } from "@/lib/lookingBack"
+import { saveFile } from "@/lib/saveFile"
 import { coverId, toSceneCover } from "@/night/covers"
 import { OWN_PALETTE, skyOver } from "@/night/palette"
 import { DEFAULT_LOOK, Scene } from "@/night/scene"
@@ -134,12 +135,5 @@ async function draw({ period, back, artists }: Shown): Promise<HTMLCanvasElement
 export async function savePicture(shown: Shown): Promise<void> {
   const picture = await draw(shown)
   const blob = await new Promise<Blob>((done, fail) => picture.toBlob((made) => (made ? done(made) : fail(new Error("no picture"))), "image/png"))
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement("a")
-  a.href = url
-  a.download = `Aurora ${shown.period.label}.png`
-  document.body.append(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
+  await saveFile(`Aurora ${shown.period.label}.png`, blob)
 }

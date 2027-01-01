@@ -90,7 +90,7 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 
 ## Another computer or phone
 
-**Settings, Music folders, Save your library to a file** writes down all you made in Aurora: playlists with the songs they still wait for, smart playlists, your tags, what you heard and when, details you corrected, and lyrics you chose or moved. Your music files, passwords and settings are not in it.
+**Settings, Music folders, Save your library to a file** writes down all you made in Aurora: playlists with the songs they still wait for, smart playlists, your tags, what you heard and when, details you corrected, and lyrics you chose or moved. On Android it asks where the file goes: Downloads, a memory card or your cloud. Your music files, passwords and settings are not in it.
 
 On the other device, press **Bring in a library from a file** and choose it. Aurora finds the songs by what they are, not by where they lie: by the recording's code, or by title, artist and length. It shows what the file adds before anything changes, and it only adds: what you have stays, a playlist of the same name gets the songs it does not have, and a second time nothing comes twice. So it also brings two libraries together, and it is a backup. Songs that are not on that device wait in their playlists. Open the file again once they are there, and they get their tags and plays.
 

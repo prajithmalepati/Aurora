@@ -8,7 +8,6 @@ import { albumTarget, artistTarget, songsTarget } from "@/components/menu/target
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Dropdown } from "@/components/ui/Dropdown"
 import { Nothing } from "@/components/ui/Nothing"
-import { onAndroid } from "@/lib/android"
 import { displayArtist } from "@/lib/displayArtist"
 import { artistsHeard, count, firstPeriod, hourLine, howLong, lookBack, periodKeys, periodOf, timeLine, type Bar, type LookingBack as Back } from "@/lib/lookingBack"
 import type { Target } from "@/lib/menuTarget"
@@ -143,7 +142,7 @@ export function LookingBack({ onBack }: { onBack: () => void }) {
       const { savePicture } = await import("./backPicture")
       await savePicture({ period, back, artists })
     } catch {
-      toast.error("The picture could not be made")
+      toast.error("The picture could not be saved")
     } finally {
       setSaving(false)
     }
@@ -175,7 +174,7 @@ export function LookingBack({ onBack }: { onBack: () => void }) {
                 className="tool"
               />
             )}
-            {!onAndroid && !!back?.plays && (
+            {!!back?.plays && (
               <button type="button" className="tool" title="Save as a picture" disabled={saving} aria-busy={saving || undefined} onClick={() => void save()}>
                 <ImageDown className="h-4 w-4" aria-hidden="true" />
                 <span className="head-word">Save picture</span>
