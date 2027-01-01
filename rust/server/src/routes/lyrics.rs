@@ -24,7 +24,7 @@ use aurora_core::lyrics::local::{LocalSource, find_lrc, resolve_local};
 use aurora_core::lyrics::lrc::{parse_lrc, SyncedLine};
 use aurora_core::lyrics::script::{self, Script};
 use aurora_core::proxy;
-use aurora_core::scanner::parse_artists;
+use aurora_core::scanner::artists::{credit, cut};
 use aurora_core::scrobble::secrets;
 
 use super::envelope;
@@ -320,13 +320,18 @@ fn bare(s: &str) -> String {
         .collect()
 }
 
+/// The first artist of a credit, as [`bare`]: one names the guests, and the next does not.
+fn first(names: &str) -> String {
+    cut(names).first().map(|name| bare(name)).unwrap_or_default()
+}
+
 /// The search hit with times that is this song, the closest in length.
 fn best_hit(hits: &[Value], title: &str, artist: &str, duration: f64, letters: Option<Script>) -> Option<Found> {
-    let same = |hit: &Value, key: &str, ours: &str| {
-        hit.get(key).and_then(Value::as_str).is_some_and(|theirs| bare(theirs) == ours)
+    let same = |hit: &Value, key: &str, of: fn(&str) -> String, ours: &str| {
+        hit.get(key).and_then(Value::as_str).is_some_and(|theirs| of(theirs) == ours)
     };
     hits.iter()
-        .filter(|h| same(h, "trackName", title) && same(h, "artistName", artist))
+        .filter(|h| same(h, "trackName", bare, title) && same(h, "artistName", first, artist))
         .filter_map(|h| {
             let off = (h.get("duration")?.as_f64()? - duration).abs();
             let found = words_of(h).filter(|f| f.synced.is_some() && f.fits(letters))?;
@@ -367,10 +372,12 @@ async fn lrclib_lookup(base: &str, song: &SongLookup, letters: Option<Script>) -
         untimed => untimed,
     };
     // Without a length or a name no hit could be told to be this song: nothing more is sent.
-    let (title, artist) = (bare(&song.title), bare(&song.artist));
+    let (title, artist) = (bare(&song.title), first(&song.artist));
     let Some(duration) = duration.filter(|_| !title.is_empty() && !artist.is_empty()) else {
         return Online::Untimed(exact.or(others));
     };
+    let alone = credit(&song.artist).each.into_iter().next().unwrap_or_else(|| song.artist.clone());
+    let names = vec![("artist_name", alone), ("track_name", song.title.clone())];
     match ask(&client, base, "/api/search", &names).await {
         Ok(hits) => {
             let hits = hits.as_ref().and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -393,7 +400,7 @@ async fn video_lookup(base: &str, song: &ImportSong, letters: Option<Script>) ->
         return Online::Failed(None);
     };
     let mut ways = vec![vec![("q", format!("{title} {other}"))]];
-    let artist = parse_artists(&song.artist).0;
+    let artist = credit(&song.artist).each.into_iter().next().unwrap_or_default();
     if !song.artist.trim().is_empty() && !artist.eq_ignore_ascii_case(&other) {
         ways.push(vec![("track_name", title), ("artist_name", artist)]);
     }

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 
+use super::artists::cut;
 use super::crash_guard::{scanning_dir, ReadGuard};
 use super::folder_playlists::ScanFolders;
 use super::remote::Art;
@@ -645,6 +646,8 @@ pub(super) struct Namesake {
 
 /// All rows with this title and artist, the flagged ones first. A song of the
 /// user's server has no file, so no file on disk can stand for it.
+/// Up to 2.3 a row had the first artist only, and since version 17 the names
+/// one by one until its file is read again: both are this artist too.
 pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlite::Result<Vec<Namesake>> {
     // by the words shown, and by the words of the file where a person typed others
     let columns = format!(
@@ -657,15 +660,17 @@ pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlit
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT * FROM (
            SELECT {columns} FROM songs
-            WHERE title = ?1 AND artist = ?2 AND source NOT LIKE 'server:%'
+            WHERE title = ?1 AND artist IN (?2, ?3, ?4) AND source NOT LIKE 'server:%'
            UNION
            SELECT {columns} FROM songs
-            WHERE user_edits IS NOT NULL AND {} = ?1 AND {} = ?2 AND source NOT LIKE 'server:%'
+            WHERE user_edits IS NOT NULL AND {} = ?1 AND {} IN (?2, ?3, ?4) AND source NOT LIKE 'server:%'
          ) ORDER BY missing_since IS NULL, id",
         edits::said("title"),
         edits::said("artist")
     ))?;
-    let rows = stmt.query_map([title, artist], |row| {
+    let names = cut(artist);
+    let before = [names.first().cloned().unwrap_or_default(), names.join(", ")];
+    let rows = stmt.query_map([title, artist, &before[0], &before[1]], |row| {
         Ok(Namesake {
             id: row.get(0)?,
             path: row.get(1)?,
@@ -1533,6 +1538,16 @@ mod tests {
     fn a_server_song_is_nobodys_namesake() {
         let (conn, _tmp, meta) = server_row_and_file();
         assert!(namesakes(&conn, &meta.title, &meta.artist).unwrap().is_empty());
+    }
+
+    /// Its row has "Ava" from 2.3, or "Ava, Ben" since the upgrade; its file says "Ava & Ben".
+    #[test]
+    fn a_song_named_as_before_is_still_known_by_its_file() {
+        let (conn, _tmp, meta) = server_row_and_file();
+        for (row, known) in [("Ava", 1), ("Ava, Ben", 1), ("Ava & Ben", 1), ("Ben", 0)] {
+            conn.execute("UPDATE songs SET source = 'local_scan', artist = ?1", [row]).unwrap();
+            assert_eq!(namesakes(&conn, &meta.title, "Ava & Ben").unwrap().len(), known, "{row}");
+        }
     }
 
     #[test]

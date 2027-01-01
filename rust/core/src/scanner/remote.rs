@@ -9,7 +9,7 @@ use lofty::probe::Probe;
 use lofty::tag::Accessor;
 
 use super::analysis::{Look, look_at};
-use super::{parse_artists, raw_artist, replaygain_of, tag_fields_from_tag};
+use super::{replaygain_of, tag_fields_from_tag};
 
 /// What a file says about itself; `None` where it says nothing.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -65,12 +65,12 @@ pub fn read_tags<R: Read + Seek>(reader: &mut R, ext: &str, cover: bool) -> Opti
         let s = s.trim();
         (!s.is_empty()).then(|| s.to_string())
     };
-    let (artist, artists, featured_artists) = parse_artists(&raw_artist(tag));
     let fields = tag_fields_from_tag(tag);
+    let (artist, artists, featured_artists) = fields.artist.map_or((None, vec![], None), |who| (Some(who.shown), who.each, who.guests));
     let positive = |n: i64| (n > 0).then_some(n);
     Some(FileTags {
         title: tag.and_then(|t| t.title()).and_then(some),
-        artist: Some(artist.trim().to_string()).filter(|a| !a.is_empty()),
+        artist,
         artists,
         featured_artists,
         album: tag.and_then(|t| t.album()).and_then(some),

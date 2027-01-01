@@ -591,6 +591,19 @@ async fn songs_without_an_album_artist_join_the_folders_only_one() {
 }
 
 #[tokio::test]
+async fn an_album_is_by_whom_every_song_names_first() {
+    let app = app_with_filed(&[
+        ("a", "Ann", None, "Duets", Some("/m/duets/a.flac"), "local"),
+        ("b", "Ann, Ben", None, "Duets", Some("/m/duets/b.flac"), "local"),
+        ("c", "Ann & Cy feat. Ed", None, "Duets", Some("/m/duets/c.flac"), "local"),
+        ("d", "Ann & Cy", None, "Pair", Some("/m/pair/d.flac"), "local"),
+        ("e", "Ann & Cy feat. Ed", None, "Pair", Some("/m/pair/e.flac"), "local"),
+    ])
+    .await;
+    assert_eq!(wall(&app).await, [tile("Duets", "Ann", 3), tile("Pair", "Ann & Cy", 2)]);
+}
+
+#[tokio::test]
 async fn folders_with_backslashes_are_folders() {
     let app = app_with_filed(&[
         ("a", "Ann", None, "Hits", Some(r"C:\Music\hits\a.flac"), "local"),

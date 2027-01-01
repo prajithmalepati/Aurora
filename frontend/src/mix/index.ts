@@ -1,7 +1,7 @@
 /* The library as typed columns. Everything a click needs is prepared here once (integer codes,
    folded search text, sort orders), so that filtering only walks arrays. */
 import { api } from "@/lib/api"
-import { artistKey, artistsOf } from "./artists"
+import { artistKey, artistsOf, firstArtist } from "@/lib/artists"
 
 export interface Named {
   id: number
@@ -207,7 +207,7 @@ function coverName(songs: SongColumns, i: number): string {
   if (songs.album_artist[i]) return JSON.stringify(["albumartist", lower(songs.album_artist[i]), album])
   const picture = songs.art[i] || songs.artwork_url[i]
   if (picture) return JSON.stringify(["picture", picture, album])
-  return JSON.stringify(["artist", lower(songs.artist[i]), album])
+  return JSON.stringify(["artist", lower(firstArtist(songs.artist[i] ?? "")), album])
 }
 
 function buildCovers(songs: SongColumns) {

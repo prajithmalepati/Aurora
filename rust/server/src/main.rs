@@ -78,7 +78,10 @@ async fn main() -> anyhow::Result<()> {
         aurora_server::background_watcher::start_background_watcher(db_path.clone());
     println!("  Background watcher: started");
 
-    aurora_core::scanner::backfill::spawn_backfill(db_path.clone());
+    let changes = watcher_handle.changes.clone();
+    aurora_core::scanner::backfill::spawn_backfill(db_path.clone(), move || {
+        changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
     aurora_core::scanner::waveforms::start(db_path.clone());
 
     let aurora_token = std::env::var("AURORA_TOKEN").ok().filter(|t| !t.is_empty());

@@ -17,7 +17,7 @@ Conditions are written `field:value`:
 
 | Field | Values |
 |---|---|
-| `artist`, `albumartist`, `album`, `title`, `genre` | part of the name: `artist:satie` |
+| `artist`, `albumartist`, `album`, `title`, `genre` | part of the name: `artist:satie`. An artist is everybody the song names, guests too |
 | `year` | `year:1990`, `year:>=2000`, `year:1990..1999` |
 | `duration` | seconds: `duration:>300` |
 | `format` | `format:flac` |

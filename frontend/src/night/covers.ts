@@ -2,6 +2,7 @@
 import { getBaseUrl, withToken } from "@/lib/api"
 import { coverSrc } from "@/lib/songSource"
 import { phoneShape } from "@/lib/phone"
+import { firstArtist } from "@/lib/artists"
 import type { Song } from "@/types"
 import type { SceneCover } from "./scene"
 import type { ShelfSongs } from "./shelf"
@@ -32,7 +33,7 @@ export function nameCovers(names: (songId: number) => string | undefined): void 
 
 export const coverId = (song: CoverSong) =>
   named(song.id) ??
-  (song.album ? `album:${song.album_artist || song.artist}\u0000${song.album}` : `song:${song.id}`)
+  (song.album ? `album:${song.album_artist || firstArtist(song.artist)}\u0000${song.album}` : `song:${song.id}`)
 
 /** The base and the token are read now: the server can come back on another port. */
 export function coverUrls(song: CoverSong): CoverUrls {

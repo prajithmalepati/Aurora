@@ -27,7 +27,7 @@ fn test_parity_mp3() {
 
     assert_eq!(meta.title, py["title"].as_str().unwrap(), "title mismatch");
     assert_eq!(
-        meta.artist,
+        meta.artists[0],
         py["artist"].as_str().unwrap(),
         "artist mismatch"
     );
@@ -111,7 +111,7 @@ fn test_parity_flac() {
     let py = &ref_data["test_song.flac"];
 
     assert_eq!(meta.title, py["title"].as_str().unwrap());
-    assert_eq!(meta.artist, py["artist"].as_str().unwrap());
+    assert_eq!(meta.artists[0], py["artist"].as_str().unwrap());
     assert_eq!(meta.album.as_deref(), py["album"].as_str());
     assert_eq!(meta.file_format, "flac");
 
@@ -157,7 +157,7 @@ fn test_parity_ogg() {
     let py = &ref_data["test_song.ogg"];
 
     assert_eq!(meta.title, py["title"].as_str().unwrap());
-    assert_eq!(meta.artist, py["artist"].as_str().unwrap());
+    assert_eq!(meta.artists[0], py["artist"].as_str().unwrap());
     assert_eq!(meta.album.as_deref(), py["album"].as_str());
     assert_eq!(meta.file_format, "ogg");
 
@@ -207,7 +207,7 @@ fn test_parity_m4a() {
     let py = &ref_data["test_song.m4a"];
 
     assert_eq!(meta.title, py["title"].as_str().unwrap());
-    assert_eq!(meta.artist, py["artist"].as_str().unwrap());
+    assert_eq!(meta.artists[0], py["artist"].as_str().unwrap());
     assert_eq!(meta.album.as_deref(), py["album"].as_str());
     assert_eq!(meta.file_format, "m4a_aac", "M4A should be detected as AAC");
 

@@ -387,6 +387,20 @@ async fn search_takes_only_this_song_within_two_seconds() {
 }
 
 #[tokio::test]
+async fn a_song_with_guests_is_found_where_they_are_named_otherwise() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/search", serde_json::json!([hit("My Title", "AC/DC, Ben", 200.4, TIMED)])).await;
+    let f = fixture();
+    f.state.conn.lock().await.execute("UPDATE songs SET artist = 'AC/DC feat. Ben'", []).unwrap();
+    let (_, v) = get(&f.app, ONLINE).await;
+    assert_eq!(v["data"]["source"], "lrclib");
+    let reqs = server.received_requests().await.unwrap();
+    let sent: Vec<String> = reqs.iter().filter_map(|r| r.url.query_pairs().find(|(k, _)| k == "artist_name").map(|(_, v)| v.into_owned())).collect();
+    assert_eq!(sent, ["AC/DC feat. Ben", "AC/DC"]);
+}
+
+#[tokio::test]
 async fn words_without_times_are_asked_about_once_and_again_later() {
     let _g = ENV_LOCK.lock().await;
     let server = lrclib().await;
