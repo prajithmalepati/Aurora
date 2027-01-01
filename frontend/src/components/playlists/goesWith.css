@@ -2,7 +2,7 @@
   container: goes / inline-size;
   margin-top: 40px;
 }
-.goes header {
+.goes-head {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -77,14 +77,14 @@
   min-width: 0;
 }
 @container goes (width < 620px) {
-  .goes header {
+  .goes-head {
     flex-wrap: wrap;
     padding-right: 0;
   }
   .goes h2 {
     flex-basis: 100%;
   }
-  .goes header .btn-quiet:first-of-type {
+  .goes-head .btn-quiet:first-of-type {
     margin-left: -14px;
   }
   .goes-row {
