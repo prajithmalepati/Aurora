@@ -3,7 +3,7 @@
 //   --data <dir> --out <dir> [--reps 15]
 import { spawn } from "node:child_process"
 import { chromium } from "playwright"
-import { API, args, report, sleep, startServer } from "./big-library-common.mjs"
+import { API, args, libraries, report, sleep, startServer } from "./big-library-common.mjs"
 
 const APP = "http://localhost:5181"
 const opts = args({ oldDist: {}, newDist: {} })
@@ -177,9 +177,10 @@ async function visit(page, side) {
 
 const browser = await chromium.launch({ args: ["--mute-audio", "--autoplay-policy=no-user-gesture-required"] })
 const errors = { old: [], new: [] }
+const library = libraries(opts.data)
 for (let rep = 0; rep < REPS; rep++) {
   for (const side of rep % 2 ? ["new", "old"] : ["old", "new"]) {
-    const server = await startServer(sides[side].server, opts.data)
+    const server = await startServer(sides[side].server, opts.data, library[side])
     const stop = await serve(sides[side].dist)
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
     const page = await context.newPage()
