@@ -2287,7 +2287,8 @@ async function lookingBack({ page, lib }) {
   check("looking back: the picture is a file", /^Aurora .+\.png$/.test(picture.suggestedFilename()) && statSync(await picture.path()).size > 50_000, picture.suggestedFilename())
   await page.keyboard.press("Escape")
   await main.getByRole("heading", { level: 1, name: "History" }).waitFor()
-  check("looking back: Escape goes back to the plays", (await main.locator("[data-at]").count()) > 0)
+  await main.locator("[data-at]").first().waitFor()
+  check("looking back: Escape goes back to the plays", true)
 }
 
 /** History takes a new listen while it is open, keeps the place, and says how little was heard. */
