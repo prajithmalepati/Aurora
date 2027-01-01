@@ -73,6 +73,52 @@ jobs:
             frontend/src-tauri/target/release/bundle/appimage/*.AppImage
             frontend/src-tauri/target/release/bundle/appimage/*.AppImage.sig
 
+  # The phone app goes into the release the Linux job has made. Android installs a newer one over an older one only if
+  # both are signed with the same key (scripts/android-key.sh): without it nothing is put there.
+  build-android:
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the app
+        uses: ./.github/actions/android-apk
+
+      - name: Sign it
+        id: sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::No ANDROID_KEYSTORE in this repository, so there is no app for phones in this release"
+            exit 0
+          fi
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          app="Aurora_$(node -p "require('./frontend/package.json').version")_arm64.apk"
+          trap 'rm -f "$RUNNER_TEMP/key.p12"' EXIT
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/key.p12"
+          "$tools/zipalign" -f 4 "$RUNNER_TEMP/arm64.apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/key.p12" --ks-key-alias aurora --ks-pass env:KEY_PASSWORD --out "$app" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify --print-certs "$app"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
+      - name: Put it into the release
+        if: startsWith(github.ref, 'refs/tags/') && steps.sign.outputs.app
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          APP: ${{ steps.sign.outputs.app }}
+        run: gh release upload "$TAG" "$APP"
+
+      - name: Keep the app
+        if: steps.sign.outputs.app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aurora-android
+          path: ${{ steps.sign.outputs.app }}
+
   build-windows:
     needs: build-linux
     runs-on: windows-latest
