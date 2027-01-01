@@ -100,20 +100,15 @@ fn is_current_backup(bak: &Path, library: &Connection, db_path: &Path, before: i
     check().unwrap_or(false)
 }
 
-/// Before an existing older database (v1–v13, or an unversioned file that
+/// Before an existing older database (any version before this one, or an unversioned file that
 /// already has tables) is upgraded, make sure a backup of it exists. A failed
 /// backup aborts the open: no backup, no migration.
 fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let before = match version {
         1..=5 => 6,
-        6 => 7,
-        7 | 8 => 9,
-        9 => 10,
-        10 => 11,
-        11 => 12,
-        12 => 13,
-        13 => 14,
+        7 => 9,
+        old if (1..migrations::CURRENT_VERSION).contains(&old) => old + 1,
         0 => {
             let objects: i64 =
                 conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
