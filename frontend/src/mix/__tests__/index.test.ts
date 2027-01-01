@@ -22,6 +22,12 @@ describe("fold", () => {
 })
 
 describe("facet values", () => {
+  it("takes a genre in two languages for one, and a query asks for both", () => {
+    const data = library([{ genre: "Rock" }, { genre: "Rock" }, { genre: "Рок/Pop" }])
+    const index = buildIndex({ ...data, genres: { рок: "rock" } })
+    expect(index.facets.genre.values).toMatchObject([{ value: "rock", label: "Rock", total: 3, spellings: ["Rock", "Рок"] }, { value: "pop", total: 1 }])
+  })
+
   it("splits genre on semicolon, slash and NUL, once per song", () => {
     const index = buildIndex(library([{ genre: "Rock; Pop\0 Rock ;" }, { genre: "R&B/Soul, Funk" }, {}, { genre: "Rock/Hard Rock; Singer/Songwriter" }]))
     expect(codesOf(index, "genre", 0)).toEqual(["rock", "pop"])

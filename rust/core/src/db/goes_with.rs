@@ -8,6 +8,7 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use super::matching::{artist_keys, before_bracket, loose, strict};
+use crate::genres;
 use crate::scanner::artists;
 
 /// What speaks most for a song.
@@ -124,9 +125,9 @@ pub fn goes_with(conn: &Connection, these: &[i64], not: &[i64], list: Option<i64
         let name = artists::cut(&rows[row].artist).into_iter().find(|name| strict(name) == key);
         Why::Artist { name: name.unwrap_or_else(|| key.to_string()), count }
     });
-    let genres = named(&rows, &these, |row| row.genre.split([';', ',', '/', '|']).map(strict).filter(|g| !g.is_empty()).collect());
+    let genres = named(&rows, &these, |row| genres::split(&row.genre).into_iter().map(genres::one_name).collect());
     genres.score(&mut scores, GENRE, |row, key, _| {
-        let name = rows[row].genre.split([';', ',', '/', '|']).map(str::trim).find(|name| strict(name) == key);
+        let name = genres::split(&rows[row].genre).into_iter().find(|name| genres::one_name(name) == key);
         Why::Genre { name: name.unwrap_or(key).to_string() }
     });
     let albums = named(&rows, &these, |row| Some(strict(&row.album)).filter(|a| !a.is_empty() && a != "unknown album").into_iter().collect());
@@ -357,8 +358,8 @@ mod tests {
 
     #[test]
     fn who_made_it_and_the_genre_say_something() {
-        let conn = library(&[("One", "Ash", "Folk"), ("Two", "Ash, Moss", ""), ("Three", "Tide", "Rock; folk"), ("Four", "Fen", "Metal")]);
-        assert_eq!(found(&conn, &[1], &[], None), [(2, by("Ash", 1)), (3, Why::Genre { name: "folk".into() })]);
+        let conn = library(&[("One", "Ash", "Folk"), ("Two", "Ash, Moss", ""), ("Three", "Tide", "Rock; Фолк"), ("Four", "Fen", "Metal")]);
+        assert_eq!(found(&conn, &[1], &[], None), [(2, by("Ash", 1)), (3, Why::Genre { name: "Фолк".into() })]);
         assert_eq!(found(&conn, &[1], &[2], None).len(), 1);
     }
 

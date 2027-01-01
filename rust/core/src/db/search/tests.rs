@@ -149,3 +149,14 @@ fn pages_and_sources_hold_in_a_search() {
     conn.execute("UPDATE songs SET missing_since = '2027' WHERE id = 8", []).unwrap();
     assert_eq!(page(None, 50, 0).total, 2);
 }
+
+#[test]
+fn a_genre_is_found_in_every_language() {
+    let conn = library();
+    conn.execute("UPDATE songs SET genre = 'Регги/Folk' WHERE title = 'Hallelujah'", []).unwrap();
+    for typed in ["reggae", "регги", "buckley reggae"] {
+        assert_eq!(titles(&conn, typed), ["Hallelujah"], "{typed}");
+    }
+    let index = crate::db::library_index::library_index(&conn).unwrap();
+    assert_eq!(index.genres.into_iter().collect::<Vec<_>>(), [("регги".to_string(), "reggae".to_string())]);
+}

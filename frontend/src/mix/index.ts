@@ -34,6 +34,8 @@ export interface LibraryIndexData {
   songs: SongColumns
   tags: Named[]
   playlists: Named[]
+  /** genres in lower case that are another one in another language or spelling, and that one */
+  genres?: Record<string, string>
 }
 
 export type GroupId = "genre" | "era" | "artist" | "playlist" | "tag" | "length"
@@ -163,7 +165,7 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
     return facet(group, size, (i) => links[i].map(String), (v) => names.get(v) ?? v, byCount)
   }
   const asIs = (value: string) => value
-  const genre = facet("genre", size, (i) => genresOf(songs.genre[i]), asIs, byCount, lower)
+  const genre = facet("genre", size, (i) => genresOf(songs.genre[i]), asIs, byCount, (text) => data.genres?.[lower(text)] ?? lower(text))
   yield
   const era = facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue)
   yield
