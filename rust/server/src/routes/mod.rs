@@ -42,7 +42,7 @@ pub use smart_playlists::{
     create_smart_playlist, delete_smart_playlist, get_smart_playlist, list_smart_playlists,
     resolve_smart_playlist, smart_playlist_covers, update_smart_playlist,
 };
-pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, goes_with, list_songs, mark_played, song_levels, song_waveform, songs_by_ids, stream_song, update_song};
+pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, goes_with, list_songs, mark_played, song_levels, song_spectrum, song_waveform, songs_by_ids, stream_song, update_song};
 pub use tags::{
     assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tag_songs, tidy_tags,
     undo_tagging, untag_songs,

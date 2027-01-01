@@ -98,6 +98,14 @@ On the other device, press **Bring in a library from a file** and choose it. Aur
 
 Right-click a song, or several selected ones, and choose **Edit details**. What you type stays, also when Aurora reads the file again. It is kept in Aurora's library: your music files are not changed, so other programs do not see it. To go back, open the song's details and press **Use the file's details**.
 
+## Is this FLAC really lossless?
+
+A FLAC keeps every detail of what it is made from. If that was an MP3, the detail was gone before. To find out, open **Edit details** of a song that is a file here, and press **See the sound of this file**.
+
+The picture shows every pitch over the song, low ones at the bottom, and the brighter the louder. MP3 and other lossy files leave out the highest pitches to save room, and there the picture ends in a straight line. Aurora measures where, and says what such a file was probably made from. It also says when a file with 24 bits or 96 kHz holds no more than a CD.
+
+It is a good guess and no proof. Some old recordings end early too, and the very best lossy files cut nothing off, so they look like real ones. Nothing is sent anywhere, and your file is only read.
+
 ## Songs released from a film
 
 A single is often its own album, named like `Paper Lanterns (From "Harbor Lights") - Single`. Aurora shows such a song under the album in the quotes, here Harbor Lights. A soundtrack stands under its film too: `Harbor Lights (Original Motion Picture Soundtrack)` is Harbor Lights. All singles of one film are one album, also by different singers and from different folders. Your files are not changed. Lyrics lookups and scrobbles still send the name from the file, and `album:` finds the song by either name. If you want another album, type it in **Edit details**.

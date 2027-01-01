@@ -274,6 +274,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::get(routes::song_levels),
         )
         .route(
+            "/api/songs/{song_id}/spectrum",
+            axum::routing::get(routes::song_spectrum),
+        )
+        .route(
             "/api/songs/{song_id}/waveform",
             axum::routing::get(routes::song_waveform),
         )

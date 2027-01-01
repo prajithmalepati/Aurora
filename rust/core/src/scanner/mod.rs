@@ -19,6 +19,7 @@ mod opus;
 pub mod peaks;
 pub mod artists;
 pub mod remote;
+pub mod spectrum;
 pub mod waveforms;
 pub mod named_file;
 mod webm;
