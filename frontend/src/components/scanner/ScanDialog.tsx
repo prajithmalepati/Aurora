@@ -224,7 +224,7 @@ export function ScanDialog() {
               className="w-3.5 h-3.5 rounded border-[var(--hair)] accent-[var(--night-lit)]"
             />
             <span className="text-[13px] text-[var(--text-2)]">
-              {paths.length > 1 ? "Auto-watch these folders for new music" : "Auto-watch this folder for new music"}
+              {paths.length > 1 ? "Add new music from these folders by itself" : "Add new music from this folder by itself"}
             </span>
           </label>
 
