@@ -10,6 +10,9 @@ export const nothingHere = (lyrics: Lyrics | null, heldBack: HeldBack | null) =>
     : lyrics?.source === "refused" ? "You said this song has no lyrics."
     : "No lyrics found for this song."
 
+/** "0.75 s later" */
+export const shiftWords = (ms: number) => (ms ? `${Math.abs(ms) / 1000} s ${ms > 0 ? "later" : "earlier"}` : "As found")
+
 /** Timed words of another length run away from the song. */
 export function lengthOf(hit: { duration: number | null }, song: { duration?: number | null }): string {
   if (!hit.duration) return ""

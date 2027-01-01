@@ -187,9 +187,13 @@ async fn body(f: Option<Found>) -> Result<Value, Response> {
     tokio::task::spawn_blocking(move || to_json(f.as_ref())).await.map_err(internal)
 }
 
-pub(super) async fn reply(f: Option<Found>) -> Response {
+/// `shift_ms`: how much later than their times say the words are sung.
+pub(super) async fn reply(f: Option<Found>, shift_ms: i64) -> Response {
     match body(f).await {
-        Ok(data) => envelope::ok(data, "ok").into_response(),
+        Ok(mut data) => {
+            data["shift_ms"] = shift_ms.into();
+            envelope::ok(data, "ok").into_response()
+        }
         Err(e) => e,
     }
 }
@@ -447,24 +451,24 @@ async fn get_outside(State(state): State<Arc<AppState>>, Query(asked): Query<Out
     };
 
     if asked.online.as_deref() != Some("1") {
-        return reply(None).await;
+        return reply(None, 0).await;
     }
     let remembered = &state.addon_state.words;
     let base = lookup_address(&state);
     let key = format!("{base}\n{}\n{}\n{:?}\n{:?}", song.title, song.artist, song.album, song.duration);
     let known = remembered.all().get(&key).cloned();
     if let Some(known) = known {
-        return reply(known).await;
+        return reply(known, 0).await;
     }
     let letters = script::expected([song.title.as_str(), song.album.as_deref().unwrap_or_default()], []);
     match video_lookup(&base, &song, letters).await {
         Online::Timed(found) => {
             remember(remembered, key, Some(found.clone()));
-            reply(Some(found)).await
+            reply(Some(found), 0).await
         }
         Online::Untimed(found) => {
             remember(remembered, key, found.clone());
-            reply(found).await
+            reply(found, 0).await
         }
         Online::Failed(found) => reply_failed(found).await,
     }
@@ -556,7 +560,7 @@ async fn get_lyrics(
         cached = None;
     }
     if let Some(found) = cached.as_ref().and_then(|c| cached_answer(c, online)) {
-        return reply(found).await;
+        return reply(found, song.shift_ms).await;
     }
     // a song of the user's server has no file: its words are what the server holds
     let server = server_lookup(&state, &song).await;
@@ -573,14 +577,14 @@ async fn get_lyrics(
     };
     if let Some(found) = own.as_ref().filter(|f| f.synced.is_some()) {
         keep(&state, song_id, Some(found), false).await;
-        return reply(own).await;
+        return reply(own, song.shift_ms).await;
     }
     if !online {
         // the server's words are kept, or a server that is off would take them along
         if let Some(found) = own.as_ref().filter(|f| f.source == SERVER) {
             keep(&state, song_id, Some(found), false).await;
         }
-        return reply(own.or(earlier)).await;
+        return reply(own.or(earlier), song.shift_ms).await;
     }
 
     let base = lookup_address(&state);
@@ -592,7 +596,7 @@ async fn get_lyrics(
     match looked_up {
         Online::Timed(found) => {
             keep(&state, song_id, Some(&found), true).await;
-            reply(Some(found)).await
+            reply(Some(found), song.shift_ms).await
         }
         Online::Untimed(theirs) => {
             let found = own.or(theirs).or(earlier);
@@ -600,7 +604,7 @@ async fn get_lyrics(
             if !unheard {
                 keep(&state, song_id, found.as_ref(), true).await;
             }
-            reply(found).await
+            reply(found, song.shift_ms).await
         }
         Online::Failed(theirs) => reply_failed(own.or(theirs).or(earlier)).await,
     }

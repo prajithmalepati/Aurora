@@ -457,6 +457,11 @@ const MIGRATIONS: &[Migration] = &[
              WHERE aurora_album(COALESCE(album_tag, album)) <> album \
              AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.album') END IS NULL"],
     },
+    // Version 16 (v2.4): how much later than their times say a song's words are sung, as the listener has set it.
+    Migration {
+        version: 16,
+        stmts: &["CREATE TABLE IF NOT EXISTS lyrics_shift (song_id INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE, ms INTEGER NOT NULL)"],
+    },
 ];
 
 /// First version applied atomically (statements + stamp in one transaction).
@@ -953,7 +958,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 15);
+        assert_eq!(CURRENT_VERSION, 16);
     }
 
     #[test]

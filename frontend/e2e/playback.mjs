@@ -1711,6 +1711,21 @@ async function ownLyrics({ page, lib }) {
     await words.getByText(telugu[0]).waitFor()
     check("own lyrics: those picked are shown, and follow the song", (await words.locator(".sky-lines button").count()) === 2)
 
+    // the second line is said to be sung 5 s in; the listener hears it now
+    const sung = () => page.evaluate(() => document.querySelector('.sky-lyrics button[aria-current="true"]')?.textContent ?? null)
+    await page.evaluate(() => window.__auroraTest.player.getState().setSeek(0))
+    await words.getByRole("button", { name: telugu[0] }).click()
+    await press("Too early or late?")
+    await page.waitForFunction(() => window.__auroraTest.player.getState().seek > 1.5)
+    await words.getByRole("button", { name: telugu[1] }).click()
+    await sleep(400)
+    check("own lyrics: a line pressed as it is sung is the one that is sung", (await sung()) === telugu[1], String(await sung()))
+    await shot(page, "lyrics-timing")
+    await words.getByRole("button", { name: "Show the words later" }).click()
+    const said = await words.locator(".lyrics-timing span").textContent()
+    check("own lyrics: how far they were moved is said", /^[23](\.\d+)? s earlier$/.test(said), said)
+    await press("Done")
+
     await press("Wrong lyrics?")
     await dialog.getByRole("button", { name: "Write or paste them" }).click()
     await dialog.getByRole("textbox").fill("my own paper boat\nand a window")

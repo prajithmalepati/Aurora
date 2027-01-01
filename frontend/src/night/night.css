@@ -887,6 +887,11 @@ html:not([data-over-rows]) .song-list { container-type: inline-size; }
 .translator-bar i { display: block; height: 100%; background: var(--night-lit); transform-origin: left; transition: transform 0.4s linear; }
 .translator-bar > span { min-width: 4ch; text-align: right; }
 .lyrics-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-3); }
+.lyrics-timing { display: grid; gap: 4px; padding: 0 14px 20px; font-size: 13px; color: var(--text-2); }
+.sky-lyrics .lyrics-timing { padding-bottom: 0; color: rgb(245 245 247 / 0.86); }
+.lyrics-timing > div { display: flex; align-items: center; gap: 4px; margin-left: -10px; }
+.lyrics-timing span { min-width: 92px; text-align: center; font-variant-numeric: tabular-nums; }
+.lyrics-timing .btn-sec { margin-left: auto; }
 .lyrics-ways { display: flex; flex-wrap: wrap; gap: 8px; }
 .lyrics-none .lyrics-ways { justify-content: center; }
 .sky-lyrics .lyrics-ways { padding-top: 12px; pointer-events: auto; }

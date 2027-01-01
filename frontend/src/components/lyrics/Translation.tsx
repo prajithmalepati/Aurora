@@ -3,7 +3,9 @@ import { toast } from "@/lib/toast"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { LANGUAGE_NAMES, megabytes, useTranslatorStore, type TranslatorLanguage } from "@/stores/translatorStore"
 import { FixLyrics } from "./LyricsFix"
+import { TimingButton, TimingTools } from "./LyricsTiming"
 import { PronunciationButton } from "./Pronunciation"
+import { useTiming } from "./timing"
 import type { SongEnglish } from "./useEnglish"
 import { device } from "@/lib/android"
 
@@ -71,7 +73,16 @@ export function TranslatorAsk({ file }: { file: TranslatorLanguage }) {
 }
 
 /** Under or over the words: how they sound, what they say, what is to be known about that, and the way to other ones. */
-export function WordTools({ sounds, song, words, className = "" }: { sounds: boolean; song: SongEnglish; words: boolean; className?: string }) {
+export function WordTools({ sounds, song, words, timed, shift = 0, className = "" }: {
+  sounds: boolean
+  song: SongEnglish
+  words: boolean
+  /** the song, if its words follow it */
+  timed?: number
+  shift?: number
+  className?: string
+}) {
+  const timing = useTiming(timed)
   const { file, state } = song
   const asking = useTranslatorStore((s) => s.asking !== null && s.asking === file?.id) && file?.state !== "ready"
   const button = useRef<HTMLButtonElement>(null)
@@ -84,6 +95,7 @@ export function WordTools({ sounds, song, words, className = "" }: { sounds: boo
 
   const { waiting } = song
   if (!sounds && !file && !waiting && !words) return null
+  if (timing && timed !== undefined) return <div className={`word-tools ${className}`}><TimingTools song={timed} shift={shift} /></div>
   const press = () => {
     if (file!.state === "ready") useSettingsStore.getState().setShowTranslation(state === "off")
     else useTranslatorStore.getState().ask(asking ? null : file!.id)
@@ -99,6 +111,7 @@ export function WordTools({ sounds, song, words, className = "" }: { sounds: boo
           </button>
         )}
         {words && <FixLyrics wrong />}
+        {timed !== undefined && <TimingButton song={timed} />}
       </div>
       {asking && <TranslatorAsk file={file!} />}
       {(file || waiting) && (
