@@ -56,7 +56,7 @@ pub async fn list_songs(
         let limit = params.limit.unwrap_or(50);
         let offset = params.offset.unwrap_or(0);
 
-        match aurora_core::db::queries::list_songs(
+        match aurora_core::db::queries::list_page(
             conn,
             params.search.as_deref(),
             params.source.as_deref(),
@@ -65,8 +65,12 @@ pub async fn list_songs(
             limit,
             offset,
         ) {
-            Ok((songs, total)) => {
-                envelope::ok_meta(Value::Array(songs), "ok", serde_json::json!({"total": total})).into_response()
+            Ok(page) => {
+                let mut about = serde_json::json!({"total": page.total});
+                if page.near {
+                    about["near"] = true.into();
+                }
+                envelope::ok_meta(Value::Array(page.songs), "ok", about).into_response()
             }
             Err(e) => {
                 eprintln!("song list failed: {e}");

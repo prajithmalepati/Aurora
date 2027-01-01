@@ -53,7 +53,8 @@ fn a_page_of_the_song_list_is_as_before() {
             same_pages(&conn, None, None, sort, order);
         }
     }
-    for search in ["a", "lantern", "zzzz", "Über", "%", "_"] {
+    // words are looked for in another way now: `search` has its own tests
+    for search in ["%", "_"] {
         same_pages(&conn, Some(search), None, "title", "asc");
     }
     for source in ["offline", "server:1"] {

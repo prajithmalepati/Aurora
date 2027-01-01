@@ -1,6 +1,5 @@
 /* Which albums the wall shows, and in what order. */
-import { finder } from "@/lib/finder"
-import { fold } from "@/mix/index"
+import { finder, searchText } from "@/lib/finder"
 import type { AlbumInfo } from "@/types"
 
 export type AlbumOrder = "album" | "artist" | "newest" | "year"
@@ -29,5 +28,5 @@ export const inOrder = (albums: AlbumInfo[], order: AlbumOrder): AlbumInfo[] =>
 export function findAlbums(albums: AlbumInfo[], typed: string): AlbumInfo[] {
   if (!typed.trim()) return albums
   const found = finder(typed)
-  return albums.filter((album) => found(fold(`${album.album_name}\n${album.album_artist}`)))
+  return albums.filter((album) => found(searchText([album.album_name, album.album_artist])))
 }

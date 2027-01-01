@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
+use crate::db::search::Found;
 use crate::filter;
 use crate::scanner::artists::cut;
 use crate::serializer;
@@ -172,7 +173,8 @@ fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<ser
 
 type SqlParams = Vec<Box<dyn rusqlite::types::ToSql>>;
 
-/// The WHERE clause of the song list, and its parameters.
+/// The WHERE clause of the song list, and its parameters. Here `search` is looked for letter by letter, which is only
+/// for signs; words go through [`super::search`].
 fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams) {
     // Build WHERE clause dynamically
     let mut conditions: Vec<String> = vec!["s.missing_since IS NULL".to_string()];
@@ -216,7 +218,26 @@ pub fn list_song_ids(
     sort: &str,
     order: &str,
 ) -> Result<Vec<i64>> {
-    ids_in_order(conn, list_filter(search, source), sort, order, -1, 0)
+    match found(conn, search, source)? {
+        Some(found) if sort == BEST_FIRST => Ok(found.ids),
+        Some(found) => ids_in_order(conn, one_of(&found.ids), sort, order, -1, 0),
+        None => ids_in_order(conn, list_filter(search, source), sort, order, -1, 0),
+    }
+}
+
+/// The order of a search by how well each song fits. Without a search it is by title.
+pub const BEST_FIRST: &str = "match";
+
+/// The songs a search means; None where nothing is searched for, or only signs.
+fn found(conn: &Connection, search: Option<&str>, source: Option<&str>) -> Result<Option<Found>> {
+    let Some(typed) = search else { return Ok(None) };
+    let (filter, params) = list_filter(None, source);
+    let params: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    super::search::find(conn, &filter, &params, typed)
+}
+
+fn one_of(ids: &[i64]) -> (String, SqlParams) {
+    (" WHERE s.id IN (SELECT value FROM json_each(?))".to_string(), vec![Box::new(serde_json::json!(ids).to_string())])
 }
 
 /// The ids of the songs that pass `filter`, sorted, from `offset` on; a negative `limit` is all of them.
@@ -268,6 +289,43 @@ pub fn list_songs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<serde_json::Value>, i64)> {
+    let page = list_page(conn, search, source, sort, order, limit, offset)?;
+    Ok((page.songs, page.total))
+}
+
+/// A page of the song list. In a search, a song found by its words has the `line` that was meant.
+pub struct ListPage {
+    pub songs: Vec<serde_json::Value>,
+    pub total: i64,
+    /// nothing is written as it was typed; these are close
+    pub near: bool,
+}
+
+/// [`list_songs`], and what is to be said about a search.
+pub fn list_page(
+    conn: &Connection,
+    search: Option<&str>,
+    source: Option<&str>,
+    sort: &str,
+    order: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<ListPage> {
+    if let Some(found) = found(conn, search, source)? {
+        let ids = if sort == BEST_FIRST {
+            let skip = usize::try_from(offset).unwrap_or(0);
+            found.ids.iter().skip(skip).take(usize::try_from(limit).unwrap_or(usize::MAX)).copied().collect()
+        } else {
+            ids_in_order(conn, one_of(&found.ids), sort, order, limit, offset)?
+        };
+        let mut songs = get_songs_by_ids(conn, &ids)?;
+        for song in &mut songs {
+            if let Some(line) = song["id"].as_i64().and_then(|id| found.lines.get(&id)) {
+                song["line"] = line.as_str().into();
+            }
+        }
+        return Ok(ListPage { songs, total: found.ids.len() as i64, near: found.near });
+    }
     let (where_clause, params) = list_filter(search, source);
 
     // Count query
@@ -281,7 +339,7 @@ pub fn list_songs(
     // the page's ids first: joining tags and playlists before the window would do it for every song of the library
     let ids = ids_in_order(conn, (where_clause, params), sort, order, limit, offset)?;
 
-    Ok((get_songs_by_ids(conn, &ids)?, total))
+    Ok(ListPage { songs: get_songs_by_ids(conn, &ids)?, total, near: false })
 }
 
 /// Get a single song by ID (with waveform_peaks).
@@ -3191,7 +3249,11 @@ mod tests {
             ("οδος", vec![6]),
             ("οδοσ", vec![6]),
             ("0% É", vec![7]),
-            ("_té", vec![]),
+            ("_été", vec![1, 7]),
+            ("_", vec![]),
+            // an accent left out, and two words in any order
+            ("ete", vec![1, 7]),
+            ("ete 50", vec![7]),
             ("%", vec![7]),
             ("song", vec![2, 3, 4, 5]),
         ] {

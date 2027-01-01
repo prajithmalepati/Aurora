@@ -2118,6 +2118,30 @@ async function nothingFound({ page }) {
   if (covers) check("nothing found: the field never moves", tops.length === 1, tops.join(" → "))
 }
 
+/** A search shows the best first, says when nothing is called so, and leaves the list sorted as it was. */
+async function searchFinds({ page }) {
+  const main = page.locator("[data-scroll-main]")
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  await main.locator("tbody tr").first().waitFor()
+  const field = page.getByPlaceholder(/^Search titles/)
+  const sorted = () => main.locator("thead [aria-sort]").evaluateAll((heads) => heads.map((h) => `${h.textContent.trim()} ${h.getAttribute("aria-sort")}`).join())
+  const before = await sorted()
+  const songs = (await apiCall("GET", "/songs?search=Tone&limit=5")).data
+  const typed = `${songs[0].title.split(" ").reverse().join(" ")}`
+  await field.fill(typed)
+  await main.getByLabel("Sort: Best match").waitFor()
+  check("search: the words in another order find the song, the best first", (await main.locator("tbody tr").first().innerText()).includes(songs[0].title), typed)
+  check("search: no column is marked as sorted", (await sorted()) === "", await sorted())
+  await field.fill("Tonne")
+  const near = main.getByRole("status").filter({ hasText: "Nothing is called “Tonne”" })
+  await near.waitFor()
+  check("search: what is written nearly so is offered", (await main.locator("tbody tr").first().innerText()).includes("Tone"))
+  await field.fill("")
+  await near.waitFor({ state: "detached" })
+  await sleep(500)
+  check("search: the list has its order back", before !== "" && (await sorted()) === before, `${before} → ${await sorted()}`)
+}
+
 /** A busy machine can say "ready to play" and never "ready to play to the end": the next song has to start all the same. */
 async function lateReady({ page, lib }) {
   await page.evaluate(() => {
@@ -5215,6 +5239,7 @@ const SCENARIOS = {
   "translation": translation,
   "side-bar-mark": sideBarMark,
   "nothing-found": nothingFound,
+  "search-finds": searchFinds,
   "song-menu": menuTargets,
   "small-helps": smallHelps,
   "edit-details": editDetails,

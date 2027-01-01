@@ -2,7 +2,8 @@
 import { Ban, Check, Search } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { onNewSize, touched } from "@/lib/phone"
-import { fold, type FacetValue, type GroupId, type LibraryIndex } from "@/mix/index"
+import { fold } from "@/lib/finder"
+import type { FacetValue, GroupId, LibraryIndex } from "@/mix/index"
 import { GROUPS, setJoin, setPick, type MixState, type PickMode } from "@/mix/model"
 import { ROW, rowsInView, scrollTo } from "./rows"
 

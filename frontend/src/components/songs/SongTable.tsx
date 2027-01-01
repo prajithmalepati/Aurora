@@ -208,6 +208,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
 // ── SortDropdown ──
 const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "position-asc", label: "Default order" },
+  { value: "match-asc", label: "Best match" },
   { value: "title-asc", label: "Title A–Z" },
   { value: "title-desc", label: "Title Z–A" },
   { value: "artist-asc", label: "Artist A–Z" },
@@ -222,14 +223,15 @@ const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "file_format-desc", label: "Type Z–A" },
 ]
 
-/** Only a playlist has an order of its own, and it does not know when its songs were added. */
-const sortsHere = (value: string, context: ColumnContext) =>
-  value.startsWith("position") ? context === "playlist" : !value.startsWith("created_at") || context !== "playlist"
+/** Only a playlist has an order of its own, and it does not know when its songs were added. Only a search has a best match. */
+const sortsHere = (value: string, context: ColumnContext, searched: boolean) =>
+  value.startsWith("match") ? searched : value.startsWith("position") ? context === "playlist" : !value.startsWith("created_at") || context !== "playlist"
 
 function SortDropdown({ value, onChange, context }: { value: string; onChange: (v: string) => void; context: ColumnContext }) {
   const chosen = SORT_OPTIONS.find((o) => o.value === value)?.label ?? value
+  const searched = useSongStore((state) => !!state.lastSearch) && context === "all-songs"
   return (
-    <SortTool value={value} chosen={chosen} onChange={onChange} options={SORT_OPTIONS.filter((o) => sortsHere(o.value, context))} />
+    <SortTool value={value} chosen={chosen} onChange={onChange} options={SORT_OPTIONS.filter((o) => sortsHere(o.value, context, searched))} />
   )
 }
 

@@ -8,7 +8,7 @@ const PAGE = 100
 export async function findSongs(query: string, without: Set<number>): Promise<Song[]> {
   const found: Song[] = []
   for (let offset = 0; ; offset += PAGE) {
-    const params = new URLSearchParams({ search: query, limit: String(PAGE), offset: String(offset) })
+    const params = new URLSearchParams({ search: query, sort: "match", limit: String(PAGE), offset: String(offset) })
     const { data } = await api.get<ApiResponse<Song[]>>(`/songs?${params}`)
     found.push(...data.filter((s) => !without.has(s.id)))
     if (found.length >= SHOWN || data.length < PAGE) return found.slice(0, SHOWN)

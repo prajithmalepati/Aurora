@@ -257,6 +257,61 @@ describe("songStore search", () => {
     }
   })
 
+  it("begins with the best first and gives the list its order back", async () => {
+    const { useSongStore } = await import("@/stores/songStore")
+    const store = useSongStore.getState()
+    const order = () => [asked().get("sort"), asked().get("order")]
+    await store.sortSongs("album", "desc")
+    await store.fetchSongs("blue")
+    expect(order()).toEqual(["match", "asc"])
+    await store.fetchSongs("blue s")
+    expect(order()).toEqual(["match", "asc"])
+    await store.fetchSongs()
+    expect(order()).toEqual(["album", "desc"])
+    expect(useSongStore.getState()).toMatchObject({ sortField: "album", sortOrder: "desc" })
+  })
+
+  it("is for the best first also when typing goes on before an answer is there", async () => {
+    const { useSongStore } = await import("@/stores/songStore")
+    const store = useSongStore.getState()
+    const first = store.fetchSongs("b")
+    const second = store.fetchSongs("bl")
+    expect(asked().get("sort")).toBe("match")
+    await Promise.all([first, second])
+    const last = [store.fetchSongs("blu"), store.fetchSongs()]
+    expect(asked().get("sort")).toBe("title")
+    await Promise.all(last)
+  })
+
+  it("keeps the order that was chosen in it", async () => {
+    const { useSongStore } = await import("@/stores/songStore")
+    const store = useSongStore.getState()
+    await store.fetchSongs("blue")
+    await store.sortSongs("artist", "asc")
+    await store.fetchSongs("blues")
+    expect(asked().get("sort")).toBe("artist")
+    await store.fetchSongs()
+    expect(asked().get("sort")).toBe("artist")
+  })
+
+  it("leaves no best match behind on All Songs after Recently Added", async () => {
+    const { useSongStore } = await import("@/stores/songStore")
+    await useSongStore.getState().fetchSongs("blue")
+    useSongStore.getState().setView({ kind: "recently-added" })
+    useSongStore.getState().setView({ kind: "all-songs" })
+    expect(asked().get("sort")).toBe("title")
+  })
+
+  it("says when the songs are only close to it", async () => {
+    const { useSongStore } = await import("@/stores/songStore")
+    vi.mocked(api.get).mockResolvedValue({ data: [makeSong(1)], message: "ok", meta: { total: 1, near: true } })
+    await useSongStore.getState().fetchSongs("bleu")
+    expect(useSongStore.getState().near).toBe(true)
+    vi.mocked(api.get).mockResolvedValue({ data: [makeSong(1)], message: "ok", meta: { total: 1, near: false } })
+    await useSongStore.getState().fetchSongs("blue")
+    expect(useSongStore.getState().near).toBe(false)
+  })
+
   it("does not narrow Recently Added, which has no search box", async () => {
     const { useSongStore } = await import("@/stores/songStore")
     await useSongStore.getState().sortSongs("created_at", "desc")

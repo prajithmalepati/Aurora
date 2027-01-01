@@ -44,6 +44,8 @@ export interface Song {
   /** Counted listens (listen threshold) and the last one (v2.1). */
   play_count?: number
   last_played_at?: string | null
+  /** In a search: the line of its words that was meant. */
+  line?: string
 }
 export interface Playlist {
   id: number
