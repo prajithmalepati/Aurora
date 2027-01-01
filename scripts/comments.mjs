@@ -55,7 +55,7 @@ export function problems(file, source) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const root = path.join(import.meta.dirname, "..")
-  const files = execFileSync("git", ["ls-files", "*.rs", "*.ts", "*.tsx", "*.css", "*.mjs", "*.js"], { cwd: root, encoding: "utf8" })
+  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "*.rs", "*.ts", "*.tsx", "*.css", "*.mjs", "*.js"], { cwd: root, encoding: "utf8" })
     .split("\n")
     .filter((file) => file && !file.startsWith("frontend/public/") && !file.startsWith("scripts/"))
   const wrong = files.flatMap((file) => problems(file, readFileSync(path.join(root, file), "utf8")))

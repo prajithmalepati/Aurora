@@ -3,9 +3,11 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import { Check, ExternalLink } from "lucide-react"
 import { LicenceNotice } from "@/components/about/LicenceNotice"
 import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsOverlay"
+import { OutLink } from "@/components/ui/OutLink"
 import { resetWelcome } from "@/components/welcome/WelcomeOverlay"
 import { device, onAndroid } from "@/lib/android"
 import { api } from "@/lib/api"
+import { OUTSIDE, type Outside } from "@/lib/outside"
 import { toast } from "@/lib/toast"
 import { checkForUpdates, lookedWhen } from "@/lib/updater"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -13,7 +15,6 @@ import { useUpdateStore } from "@/stores/updateStore"
 import { Action } from "../controls"
 import { differs, type Setting } from "../setting"
 
-const REPO = "https://github.com/prajithmalepati/Aurora"
 const windows = /Win/.test(navigator.platform)
 const HOME = windows ? "%LOCALAPPDATA%\\Aurora\\Aurora" : "~/.local/share/Aurora"
 
@@ -82,9 +83,9 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
     installed: ["The update is in place", "Close Aurora and open it again to use it."],
   }[status] as [string, React.ReactNode]
 
-  const link = (id: string, name: string, line: string, words: string, href: string): Setting => ({
-    id, group: "app", section: "Help", name, line, words, press: () => openLink(href),
-    control: <a href={href} target="_blank" rel="noopener noreferrer" className="btn-quiet btn-icon" aria-label={name}><ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.75} /></a>,
+  const link = (id: string, name: string, line: string, words: string, to: Outside): Setting => ({
+    id, group: "app", section: "Help", name, line, words, press: () => openLink(OUTSIDE[to]),
+    control: <OutLink to={to} className="btn-quiet btn-icon" aria-label={name}><ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.75} /></OutLink>,
   })
 
   const all: Setting[] = [
@@ -114,7 +115,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         id: "welcome", group: "app", section: "Help", name: "Show the first screen again", line: "Aurora starts over with the welcome. Your library stays.", words: "welcome reset onboarding tour start intro",
         control: <Action onClick={() => { resetWelcome(); window.location.reload() }}>Show</Action>,
       },
-      link("report", "Report a problem", "Opens a form on GitHub.", "bug issue feedback support contact", `${REPO}/issues/new`),
+      link("report", "Report a problem", "Opens a form on GitHub.", "bug issue feedback support contact", "problem"),
       {
         id: "library", group: "app", more: true, name: "Library", words: "backend server status database songs count health",
         line: health ? `${health.song_count.toLocaleString()} songs` : "How many songs is not known", control: <span className="set-value" data-warn={health === false || undefined}>{state}</span>,
@@ -133,7 +134,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         words: "about licence license gpl source code github author version credits parts",
         below: <LicenceNotice />,
       },
-      { ...link("new", "What is new", "Every version and what changed in it.", "changelog release notes news version", `${REPO}/releases`), section: "About Aurora", end: true },
+      { ...link("new", "What is new", "Every version and what changed in it.", "changelog release notes news version", "versions"), section: "About Aurora", end: true },
       {
         id: "data", group: "app", end: true, section: "About Aurora", name: "Data folder", line: <span className="set-path">{folder}</span>, words: "data directory database backup path where files",
         control: <Action onClick={() => copy(folder, "Path")}>Copy path</Action>,

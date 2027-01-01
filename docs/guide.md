@@ -169,7 +169,7 @@ Aurora does one of these at a time; a second call is answered with 409 until the
 
 Aurora can search and play from YouTube through [yt-dlp](https://github.com/yt-dlp/yt-dlp), a program of its own. Aurora does not contain it, download it or update it. On Windows, press **Install yt-dlp**: Windows' own installer, winget, then gets it from its makers, together with Deno, about 70 MB. Elsewhere Aurora shows the line to type. Type a song at the first start, or switch it on under **Settings, Connections, Play from YouTube**; **YouTube** is then in the side bar.
 
-**On Android** no program can be installed for that, so you give Aurora the file: download the one called “yt-dlp”, without an ending, from [its releases](https://github.com/yt-dlp/yt-dlp/releases/latest), then press **Choose the yt-dlp file** in the same place. The app has a Python of its own to run it. When songs stop playing, choose a newer file. An app that was built without Python does not offer YouTube.
+**On Android** no program can be installed for that, so you give Aurora the file. Press **Download yt-dlp**: your browser gets the newest one from its makers, about 3 MB. Then come back, press **Choose the yt-dlp file** and take it from Downloads. The app has a Python of its own to run it. When songs stop playing, do the same again. An app that was built without Python does not offer YouTube.
 
 This uses a program of your own. YouTube's terms and the law of your country are yours to keep.
 

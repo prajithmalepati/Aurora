@@ -85,7 +85,7 @@ async function setUp() {
   await sleep(5)
   sh(`am start -W -n ${APP}/.MainActivity`)
   await connect()
-  await until("window", `return !!document.querySelector(".first-sleeve")`)
+  await until("window", `return !!document.querySelector(".first-folder")`)
   await sleep(4)
 }
 
@@ -93,7 +93,7 @@ async function choosing() {
   await words("first start")
   await picture("40-first-start")
   check("no “Add one song” on the first screen", !(await page(`return document.body.innerText.includes("Add one song")`)))
-  await tap(".first-sleeve")
+  await tap(".first-folder")
   check("the folders are there", await allowUntil(`return document.querySelectorAll('[aria-label="Folders with music"] li').length > 0`))
   const first = await rows()
   log("folders:", q(first))
@@ -197,6 +197,14 @@ async function youTube() {
   await page(`document.querySelector("[data-yt-dlp-file]")?.closest(".set-row, section, div").scrollIntoView({ block: "center" }); return true`)
   check("it is off, and wants a file", await page(`return document.querySelector('[role=switch][aria-label="Play from YouTube"]')?.disabled === true`))
   await picture("60-youtube-file")
+  // without a network: the browser is to open, not to fetch the real one
+  sh("svc wifi disable; svc data disable")
+  await tap("a", "Download yt-dlp", 4)
+  const inFront = /(?:top|m)ResumedActivity[^\n]* ([\w.]+)\//.exec(sh("dumpsys activity activities"))?.[1]
+  check(`the download goes to the browser (${inFront})`, !!inFront && inFront !== APP)
+  if (inFront && inFront !== APP) sh(`am force-stop ${inFront}`)
+  sh(`svc wifi enable; svc data enable; am start -W -n ${APP}/.MainActivity`)
+  await sleep(2)
   await tap("button", "Choose the yt-dlp file", 5)
   const began = Date.now()
   await takeFile("yt-dlp")
