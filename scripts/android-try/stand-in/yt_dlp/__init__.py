@@ -1,5 +1,6 @@
-"""In place of yt-dlp in the phone's checks: it knows one song and one that is like it, a tone from this project's own files. Before it answers it
-does what the real one needs of Python: a secure connection, a second thread, and the modules that are not Python."""
+"""In place of yt-dlp in the phone's checks: it knows a song on the phone, one that is not, and one that is like both, all
+a tone from this project's own files. Before it answers it does what the real one needs of Python: a secure connection,
+a second thread, and the modules that are not Python."""
 import ctypes
 import hashlib
 import json
@@ -39,8 +40,8 @@ def refused(address):
     return f'no answer, {said}'
 
 
-def song(number, title):
-    return {'id': f'aaaaaaaaaa{number}', 'title': title, 'channel': 'Test Tones - Topic', 'duration': 60, 'live_status': None, 'thumbnails': []}
+def song(number, title, seconds=60):
+    return {'id': f'aaaaaaaaaa{number}', 'title': title, 'channel': 'Test Tones - Topic', 'duration': seconds, 'live_status': None, 'thumbnails': []}
 
 
 def main():
@@ -63,4 +64,6 @@ def main():
             'programs': subprocess.run(['/system/bin/echo', 'a'], capture_output=True).stdout == b'a\n',
         }
     title = 'All well' if all(part is True for part in parts.values()) else f'Not well: {parts}'
-    print(json.dumps({'entries': [song(1, title)]}))
+    # one of the songs on the phone is there too, by its name
+    known = [song(3, 'Tone 1', 75)] if 'Tone 1' in what else []
+    print(json.dumps({'entries': [*known, song(1, title)]}))

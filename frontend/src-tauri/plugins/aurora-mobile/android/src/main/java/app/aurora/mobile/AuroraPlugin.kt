@@ -2,15 +2,21 @@ package app.aurora.mobile
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Intent
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.util.Base64
+import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -21,6 +27,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONObject
+import java.io.IOException
 
 @InvokeArg
 class Item {
@@ -55,6 +62,14 @@ class Order {
 @InvokeArg
 class Seqs {
     var seqs: List<Long> = listOf()
+}
+
+@InvokeArg
+class FileToSave {
+    lateinit var name: String
+    lateinit var type: String
+    /** its bytes as Base64 */
+    lateinit var content: String
 }
 
 @TauriPlugin(
@@ -132,6 +147,37 @@ class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.resolve(JSObject().apply { put("folders", folders) })
             } catch (e: RuntimeException) {
                 invoke.reject(e.message)
+            }
+        }.start()
+    }
+
+    /** Android asks where the file goes, and under which name. */
+    @Command
+    fun saveFile(invoke: Invoke) {
+        val file = invoke.parseArgs(FileToSave::class.java)
+        val ask = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(file.type).putExtra(Intent.EXTRA_TITLE, file.name)
+        try {
+            startActivityForResult(invoke, ask, "placeChosen")
+        } catch (e: ActivityNotFoundException) {
+            invoke.reject("This device has no app that saves files")
+        }
+    }
+
+    @ActivityCallback
+    fun placeChosen(invoke: Invoke, result: ActivityResult) {
+        val place = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || place == null) return invoke.resolve(JSObject().apply { put("saved", false) })
+        Thread {
+            val files = activity.contentResolver
+            try {
+                val bytes = Base64.decode(invoke.parseArgs(FileToSave::class.java).content, Base64.DEFAULT)
+                // "wt" also cuts off what a longer file of that name had
+                (files.openOutputStream(place, "wt") ?: throw IOException("the place is gone")).use { it.write(bytes) }
+                invoke.resolve(JSObject().apply { put("saved", true) })
+            } catch (e: Exception) {
+                // half a file looks like a whole one
+                runCatching { DocumentsContract.deleteDocument(files, place) }
+                invoke.reject("The file could not be saved: ${e.message}")
             }
         }.start()
     }

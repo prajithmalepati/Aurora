@@ -29,7 +29,7 @@ import {
 import { toast } from "@/lib/toast"
 import { Pencil, Trash2, Search, ArrowLeft, AlertTriangle, Download, Plus } from "lucide-react"
 
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlbumArt } from "@/components/songs/AlbumArt"
@@ -385,34 +385,31 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         actions={
           <div className="head-crowd flex items-center gap-1">
             {!onAndroid && <FadeChip playlist={activePlaylist} onPress={handleEdit} />}
-            {/* the window of a phone saves no files */}
-            {!onAndroid && (
-              <Popover>
-                <PopoverTrigger
-                  title="Export playlist"
-                  aria-label="Export playlist"
-                  className="btn-quiet btn-icon"
-                >
-                  <Download className="h-4 w-4" />
-                </PopoverTrigger>
-                <PopoverContent align="end" className={missing + online > 0 ? "w-60 p-1" : "w-44 p-1"}>
-                  {([
-                    { format: 'm3u8', label: 'M3U8 (UTF-8)' },
-                    { format: 'm3u', label: 'M3U' },
-                    { format: 'json', label: 'Aurora JSON' },
-                    ...(missing + online > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
-                  ] as const).map(({ format, label }) => (
-                    <button
-                      key={format}
-                      className="w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 hover:bg-[var(--fill-soft)] text-[var(--text-2)]"
-                      onClick={() => handleExport(format)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </PopoverContent>
-              </Popover>
-            )}
+            <Popover>
+              <PopoverTrigger
+                title="Export playlist"
+                aria-label="Export playlist"
+                className="btn-quiet btn-icon"
+              >
+                <Download className="h-4 w-4" />
+              </PopoverTrigger>
+              <PopoverContent align="end" className={missing + online > 0 ? "w-60 p-1" : "w-44 p-1"}>
+                {([
+                  { format: 'm3u8', label: 'M3U8 (UTF-8)' },
+                  { format: 'm3u', label: 'M3U' },
+                  { format: 'json', label: 'Aurora JSON' },
+                  ...(missing + online > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
+                ] as const).map(({ format, label }) => (
+                  <PopoverClose
+                    key={format}
+                    className="w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 hover:bg-[var(--fill-soft)] text-[var(--text-2)]"
+                    onClick={() => handleExport(format)}
+                  >
+                    {label}
+                  </PopoverClose>
+                ))}
+              </PopoverContent>
+            </Popover>
             <Popover open={addSongOpen} onOpenChange={setAddSongOpen}>
               <PopoverTrigger
                 title="Add song to playlist"

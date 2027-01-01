@@ -984,6 +984,45 @@ async function scrollLetsGo({ page, lib }) {
 }
 
 /** "Edit details": one song while it plays, several at once, Undo, the album wall, and back to the file's words. */
+/** The details of a song show its sound, and say that a FLAC was an MP3 before. */
+async function soundPicture({ page }) {
+  const dir = mkdtempSync(join(tmpdir(), "aurora-e2e-sound-"))
+  const ffmpeg = (...args) => execFileSync("ffmpeg", ["-loglevel", "error", ...args])
+  const named = (title) => ["-metadata", `title=${title}`, "-metadata", "artist=E2e Sound"]
+  const [real, mp3, fake] = ["real.flac", "was.mp3", "fake.flac"].map((name) => join(dir, name))
+  // a beat under a hiss, louder and softer as music is
+  ffmpeg("-f", "lavfi", "-i", "anoisesrc=c=pink:d=20:r=44100:a=0.4:seed=3", "-af", "tremolo=f=2:d=0.9,lowpass=f=19000:p=1", "-sample_fmt", "s16", "-ac", "2", ...named("E2e sound real"), real)
+  ffmpeg("-i", real, "-b:a", "128k", mp3)
+  ffmpeg("-i", mp3, ...named("E2e sound fake"), fake)
+  rmSync(mp3)
+  await apiCall("POST", "/scan", { folder_path: dir })
+  const dialog = page.getByRole("dialog")
+  const look = async (title) => {
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    await page.getByPlaceholder(/^Search titles/).fill(title)
+    await page.locator("[data-scroll-main] tbody tr").filter({ hasText: title }).first().click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Edit details" }).click()
+    await dialog.getByRole("button", { name: "See the sound of this file" }).click()
+    await dialog.locator(".sound canvas").waitFor()
+    check("sound: the answer is in sight", await dialog.locator(".sound-says").evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight))
+    await sleep(500)
+    await shot(page, `sound-${title.split(" ").at(-1)}`)
+    const says = await dialog.locator(".sound-says").innerText()
+    const drawn = await dialog.locator(".sound canvas").evaluate((c) => {
+      const bright = (row) => c.getContext("2d").getImageData(0, row, c.width, 1).data.reduce((sum, v, i) => sum + (i % 4 === 3 ? 0 : v), 0) / c.width
+      return { width: c.width, low: bright(200), high: bright(40) }
+    })
+    return { says, drawn, edge: await dialog.locator(".sound-edge").evaluateAll((els) => els.map((el) => el.dataset.pitch)) }
+  }
+  const whole = await look("E2e sound real")
+  check("sound: a real FLAC is said to look like one", whole.says.startsWith("Looks like real lossless") && !whole.edge.length, JSON.stringify(whole))
+  const cut = await look("E2e sound fake")
+  check("sound: one that was an MP3 is found", cut.says.startsWith("Probably not real lossless") && cut.says.includes("MP3 of 128 kbps") && /^1[67]/.test(cut.edge.join()), JSON.stringify(cut))
+  check("sound: and its picture is dark above that", cut.drawn.width > 100 && cut.drawn.low > whole.drawn.low * 0.8 && cut.drawn.high < whole.drawn.high * 0.5, JSON.stringify([whole.drawn, cut.drawn]))
+  await page.keyboard.press("Escape")
+}
+
 async function editDetails({ page, lib }) {
   const main = page.locator("[data-scroll-main]")
   const sidebar = page.locator(".night-sidebar")
@@ -5354,6 +5393,7 @@ const SCENARIOS = {
   "song-menu": menuTargets,
   "small-helps": smallHelps,
   "edit-details": editDetails,
+  "sound-picture": soundPicture,
   "right-click": rightClick,
   "panel-room": panelRoom,
   "scroll-lets-go": scrollLetsGo,

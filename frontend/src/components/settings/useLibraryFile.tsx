@@ -38,13 +38,12 @@ export function useLibraryFile(): { settings: Setting[]; dialogs: React.ReactNod
 
   return {
     settings: [
-      // the window of a phone saves no files
-      ...(onAndroid ? [] : [{
-        id: "library-save", group: "folders" as const, section: "Another device", name: "Save your library to a file",
-        line: "Playlists, tags, play history and your own details, for another computer or phone, or to be safe. Your music files are not in it.",
+      {
+        id: "library-save", group: "folders", section: "Another device", name: "Save your library to a file",
+        line: "Playlists, tags, play history and your own details, for another device, or to be safe. Your music files are not in it.",
         words: "export backup portable move transfer sync copy history new computer laptop",
         control: <Action busy={busy} onClick={save}>Save</Action>, press: save,
-      }]),
+      },
       {
         id: "library-open", group: "folders", section: "Another device", name: "Bring in a library from a file",
         line: "One that was saved in Aurora on another device. You see what it adds before anything changes.",
@@ -54,8 +53,9 @@ export function useLibraryFile(): { settings: Setting[]; dialogs: React.ReactNod
     ],
     dialogs: (
       <>
+        {/* a phone greys out a file whose kind it does not know, as one that came through a chat */}
         <input
-          ref={input} type="file" accept=".json,application/json" className="hidden" aria-label="Library file"
+          ref={input} type="file" accept={onAndroid ? undefined : ".json,application/json"} className="hidden" aria-label="Library file"
           onChange={(e) => {
             const chosen = e.target.files?.[0]
             e.target.value = ""

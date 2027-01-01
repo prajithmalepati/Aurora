@@ -13,6 +13,7 @@ import type { Song } from "@/types"
 import { errorMessage } from "@/lib/errorMessage"
 import { sourceOf } from "@/lib/songSource"
 import { formatLabel } from "@/lib/utils"
+import { SoundPicture } from "./SoundPicture"
 import { saveDetails, forgetTyped, type Field, type Fields } from "./editDetails"
 
 interface EditSongDialogProps {
@@ -176,6 +177,7 @@ function FileInfo({ song }: { song: Song }) {
           <span key={name}>{name}: <span className="text-[var(--text)]">{value}</span></span>
         ))}
       </div>
+      {song.file_path && <SoundPicture song={song} />}
     </div>
   )
 }

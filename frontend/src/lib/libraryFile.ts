@@ -28,7 +28,7 @@ export async function saveLibraryFile(now = new Date()): Promise<void> {
   const response = await askServer("/library/file")
   if (!response.ok) throw await refusal(response)
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
-  saveFile(`Aurora library ${day}.json`, await response.blob())
+  await saveFile(`Aurora library ${day}.json`, await response.blob())
 }
 
 export const lookAtLibraryFile = async (doc: unknown) => (await api.post<ApiResponse<Added>>("/library/file?look=true", doc)).data

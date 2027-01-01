@@ -37,6 +37,8 @@ html[data-phone] :is(.night-sidebar, .night-menu-button) {
   display: none;
 }
 html[data-phone] .night-main {
+  /* a page goes up and down only; "auto" has Android draw a bar along the bottom as well */
+  overflow-x: hidden;
   height: calc(100dvh - var(--night-dock, 132px) + 8px);
   padding: var(--safe-top) var(--safe-right) 20px var(--safe-left);
 }

@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { APP, adb, allowUntil, click, connect, into, key, log, page, sh, shot, sleep, socket, until } from "./lib.mjs"
+import { APP, adb, allowUntil, click, connect, into, key, log, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
 
 const [songsDir, dir, apk] = process.argv.slice(2)
 into(dir)
@@ -141,7 +141,7 @@ async function settings() {
     const names = await page(`return document.querySelector(".set-column").innerText`)
     if (group === "Music folders") {
       check("folders are named as a phone names them", /Music/.test(names) && !/\/storage\//.test(names))
-      check("no “Add one song”, a playlist file yes", !/Add one song|Save your tags/.test(names) && /Bring in a playlist/.test(names))
+      check("no “Add one song”, a playlist file yes", !/Add one song/.test(names) && /Bring in a playlist/.test(names))
       await picture("43-settings-folders")
     }
     if (group === "Connections") check("no assistant", !/assistant/i.test(names))
@@ -221,7 +221,12 @@ async function youTube() {
       return { title: r.data?.tracks?.[0]?.title ?? JSON.stringify(r).slice(0, 200), ms: Math.round(performance.now() - from) }`))
   log("three searches:", q(found))
   check(`Python has what yt-dlp needs (${found[0]?.title ?? found[0]})`, found.every((f) => f?.title === "All well"))
+  const heard = (await call("/songs"))?.find((s) => s.title === "Tone 1")
+  await page(`await fetch(window.__AURORA_BASE_URL__ + "/api/songs/${heard?.id}/played", { method: "POST", headers: { "X-Aurora-Token": window.__AURORA_TOKEN__, "Content-Type": "application/json" }, body: JSON.stringify({ started_at: Math.floor(Date.now() / 1000) - 600, listened_ms: 200000 }) }); return true`)
   await library("YouTube")
+  await tap("[data-scroll-main] .nothing button", "Find some", 1)
+  check("songs like the one that was played", !!(await until("songs like it", `return document.querySelector("[data-scroll-main]").innerText.includes("Because you play Tone 1")`, 30)))
+  await picture("61b-youtube-new-to-you")
   await page(`const i = document.querySelector(".view-search input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "tone"); i.dispatchEvent(new Event("input", { bubbles: true }))`)
   await until("a song is found", `return document.querySelector("[data-scroll-main]")?.innerText.includes("All well")`, 20)
   await picture("62-youtube-found")
@@ -258,10 +263,42 @@ async function playlist() {
   await picture("48-playlist-brought-in")
   await library("From a file")
   await words("a playlist")
-  check("no export from a phone", !(await page(`return !!document.querySelector('[aria-label="Export playlist"]')`)))
+  await tap('[aria-label="Export playlist"]', "", 2)
+  await tap('[data-slot="popover-close"]', "M3U8", 5)
+  await saveHere("the playlist", "From a file.m3u8", (text) => text.startsWith("#EXTM3U") && text.includes("Tone 5"))
   await library("Folders")
   await words("Folders")
   await picture("49-folders")
+}
+
+/** Android's box asks where the file goes: its own place is taken, and the file read there. */
+async function saveHere(what, name, good) {
+  shot(`65-save-${name.split(".").at(-1)}`)
+  const pressed = system("SAVE") || system("Save") || (await tapSystem(["button1"]))
+  if (!pressed) log("the box shows:", sh("cat /sdcard/ui.xml").match(/text="[^"]+"/g)?.join(" ").slice(0, 600))
+  await sleep(4)
+  const text = sh(`cat '/sdcard/Download/${name}'`)
+  check(`${what} is saved as ${name} (${text.length} characters)`, pressed && good(text))
+}
+
+async function libraryFile() {
+  log("── the library as a file")
+  await tap(".tab", "Settings", 3)
+  await tap(".set-groups button", "Music folders", 3)
+  const press = (row) => page(`const r = [...document.querySelectorAll(".set-text")].find((e) => e.innerText.includes(${q(row)}))?.parentElement; r?.scrollIntoView({ block: "center" }); const b = r?.querySelector(".set-side button"); b?.click(); return !!b`)
+  const day = await page(`const d = new Date(), two = (n) => String(n).padStart(2, "0"); return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate())`)
+  check("the phone offers to save it", (await press("Save your library to a file")) === true)
+  await sleep(5)
+  const name = `Aurora library ${day}.json`
+  await saveHere("the library", name, (text) => JSON.parse(text).playlists?.some((p) => p.name === "From a file"))
+  check("and to bring it in", (await press("Bring in a library from a file")) === true)
+  await sleep(5)
+  await takeFile(name)
+  const says = await until("the look at it", `return document.querySelector("[role=dialog], [role=alertdialog]")?.innerText`, 20)
+  log("it says:", q(says))
+  check("its own file holds nothing new", /nothing|already/i.test(says ?? ""))
+  await picture("66-library-file")
+  await tap("[role=dialog] button", "Done")
 }
 
 /** What the server inside the app says to an add-on at this address. */
@@ -346,7 +383,7 @@ async function tablet() {
 try {
   log("install:", adb("uninstall", APP), adb("install", apk))
   await setUp()
-  for (const part of [choosing, settings, moved, playlist, youTube, online, backup, tablet]) {
+  for (const part of [choosing, settings, moved, playlist, libraryFile, youTube, online, backup, tablet]) {
     try {
       await part()
     } catch (e) {

@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "player_set",
     "player_state",
     "player_ack",
+    "save_file",
 ];
 
 fn main() {

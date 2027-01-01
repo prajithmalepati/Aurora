@@ -2,7 +2,7 @@
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};
-use aurora_core::scanner::waveforms;
+use aurora_core::scanner::{spectrum, waveforms};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -686,6 +686,29 @@ pub async fn song_waveform(State(state): State<Arc<AppState>>, Path(song_id): Pa
     }
     let bars: Vec<f64> = waveform.and_then(|w| serde_json::from_str(&w).ok()).unwrap_or_default();
     envelope::ok(serde_json::json!(bars), "ok").into_response()
+}
+
+/// One song at a time: each is read from its first sample to its last.
+static SPECTRUM_GATE: Semaphore = Semaphore::const_new(1);
+
+/// GET /api/songs/{song_id}/spectrum — what the file's sound is made of, and whether it was lossy before.
+pub async fn song_spectrum(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>) -> Response {
+    let (path, _) = match song_audio_file(&state, song_id).await {
+        Ok(found) => found,
+        Err(resp) => return resp,
+    };
+    let Some(song) = gated_blocking(&SPECTRUM_GATE, move || spectrum::measure(&path)).await else {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({"detail": "Aurora cannot read the sound of this file"}))).into_response();
+    };
+    let answer = serde_json::json!({
+        "verdict": song.verdict(),
+        "edge_hz": song.edge(),
+        "sample_rate": song.rate,
+        "used_bits": song.used_bits,
+        "rows": spectrum::ROWS,
+        "picture": STANDARD.encode(song.picture()),
+    });
+    envelope::ok(answer, "ok").into_response()
 }
 
 /// Run `work` off the async threads while holding one permit of `gate`. The

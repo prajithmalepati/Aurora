@@ -107,7 +107,10 @@ jobs:
         working-directory: frontend
 
       - name: Install the browser
-        run: npx playwright install --with-deps --only-shell chromium
+        # now and then the download hangs, and would hold the run until its end
+        run: |
+          install() { timeout 300 npx playwright install --with-deps --only-shell chromium; }
+          install || install
         working-directory: frontend
 
       - name: Install ffmpeg

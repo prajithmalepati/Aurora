@@ -90,13 +90,21 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 
 ## Another computer or phone
 
-**Settings, Music folders, Save your library to a file** writes down all you made in Aurora: playlists with the songs they still wait for, smart playlists, your tags, what you heard and when, details you corrected, and lyrics you chose or moved. Your music files, passwords and settings are not in it.
+**Settings, Music folders, Save your library to a file** writes down all you made in Aurora: playlists with the songs they still wait for, smart playlists, your tags, what you heard and when, details you corrected, and lyrics you chose or moved. On Android it asks where the file goes: Downloads, a memory card or your cloud. Your music files, passwords and settings are not in it.
 
 On the other device, press **Bring in a library from a file** and choose it. Aurora finds the songs by what they are, not by where they lie: by the recording's code, or by title, artist and length. It shows what the file adds before anything changes, and it only adds: what you have stays, a playlist of the same name gets the songs it does not have, and a second time nothing comes twice. So it also brings two libraries together, and it is a backup. Songs that are not on that device wait in their playlists. Open the file again once they are there, and they get their tags and plays.
 
 ## Correcting a song's details
 
 Right-click a song, or several selected ones, and choose **Edit details**. What you type stays, also when Aurora reads the file again. It is kept in Aurora's library: your music files are not changed, so other programs do not see it. To go back, open the song's details and press **Use the file's details**.
+
+## Is this FLAC really lossless?
+
+A FLAC keeps every detail of what it is made from. If that was an MP3, the detail was gone before. To find out, open **Edit details** of a song that is a file here, and press **See the sound of this file**.
+
+The picture shows every pitch over the song, low ones at the bottom, and the brighter the louder. MP3 and other lossy files leave out the highest pitches to save room, and there the picture ends in a straight line. Aurora measures where, and says what such a file was probably made from. It also says when a file with 24 bits or 96 kHz holds no more than a CD.
+
+It is a good guess and no proof. Some old recordings end early too, and the very best lossy files cut nothing off, so they look like real ones. Nothing is sent anywhere, and your file is only read.
 
 ## Songs released from a film
 

@@ -14,7 +14,7 @@ interface NewToYouProps {
 
 export function NewToYou({ source, row }: NewToYouProps) {
   const [ideas, setIdeas] = useState(kept)
-  const [state, setState] = useState<"idle" | "asking" | "unplayed" | "failed">("idle")
+  const [state, setState] = useState<"idle" | "asking" | "unplayed" | "none" | "failed">("idle")
   const ask = async () => {
     setState("asking")
     const found: Idea[] = []
@@ -22,10 +22,10 @@ export function NewToYou({ source, row }: NewToYouProps) {
       found.push(idea)
       setIdeas((kept = [...found]))
     }
-    setState(await newToYou(source, tell).then((played) => (played ? "idle" : "unplayed"), () => "failed"))
+    setState(await newToYou(source, tell).then((groups) => (groups === "unplayed" ? groups : groups ? "idle" : "none"), () => "failed"))
   }
   const asking = state === "asking"
-  const words = { idle: "", asking: "Asking YouTube…", unplayed: "Play a few songs first: then Aurora knows what you like.", failed: "YouTube did not answer." }[state]
+  const words = { idle: "", asking: "Asking YouTube…", unplayed: "Play a few songs first: then Aurora knows what you like.", none: "Nothing new came up this time. Ask again for others.", failed: "YouTube did not answer." }[state]
   let at = 0
   return (
     <>

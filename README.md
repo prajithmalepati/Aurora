@@ -60,7 +60,7 @@ Aurora for Android has the same northern lights. Choose your music folder, conne
 <tr><td><b>Lyrics</b></td><td>They follow the song. Wrong ones are searched again or pasted, late ones set right with one press. Aurora can show how each line sounds, and what it says in English, translated on your computer</td></tr>
 <tr><td><b>Your server or cloud</b></td><td>Songs from Jellyfin, Navidrome and other music servers, or from cloud storage such as Nextcloud, stand beside your own. Keep a playlist on your computer to play it offline</td></tr>
 <tr><td><b>Looking back</b></td><td>Your year, a month or all time: how long you listened, when, and to what most, with a picture to share. Made on your computer, sent nowhere. Also play counts, history and ListenBrainz</td></tr>
-<tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
+<tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora shows the sound of a file and tells you when a FLAC was probably an MP3 before. It only reads your music files and never changes them</td></tr>
 <tr><td><b>YouTube</b></td><td>Type a song and it plays, and similar ones follow, through <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>, a program of its own that does not come with Aurora. On Android you choose its file. Off until you use it</td></tr>
 <tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora hosts none</td></tr>
 </table>
