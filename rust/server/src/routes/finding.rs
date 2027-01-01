@@ -1,5 +1,6 @@
 //! All songs of a playlist that a source Aurora brings along plays, looked for there one after the other. The server does
-//! it by itself: the window only asks how far it is. And the listener's own choice for one of them.
+//! it by itself: the window only asks how far it is. Closed in the middle, Aurora goes on with it at its next start. And
+//! the listener's own choice for one of them.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -12,7 +13,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::addons::get_addon_checked;
@@ -118,10 +119,51 @@ struct From {
     addon_id: String,
 }
 
+/// A search that is not at its end, in a file beside the library.
+#[derive(Serialize, Deserialize)]
+struct Begun {
+    playlist_id: i64,
+    addon_id: String,
+}
+
+fn note(state: &AppState) -> Option<std::path::PathBuf> {
+    Some(state.db_path.as_deref()?.with_file_name("finding.json"))
+}
+
+/// Without the note the search is not taken up again, nothing more.
+fn write_note(state: &AppState, begun: &Begun) {
+    if let (Some(path), Ok(text)) = (note(state), serde_json::to_vec(begun)) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+fn drop_note(state: &AppState) {
+    if let Some(path) = note(state) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Goes on with the search Aurora was closed in, `after` a while: what the listener plays first is found first.
+pub fn go_on(state: Arc<AppState>, after: Duration) {
+    let begun = note(&state).and_then(|path| std::fs::read(path).ok()).and_then(|text| serde_json::from_slice::<Begun>(&text).ok());
+    let Some(Begun { playlist_id, addon_id }) = begun else { return };
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        // the listener was quicker
+        if state.addon_state.finding.now().1.is_none() {
+            begin(&state, playlist_id, addon_id).await;
+        }
+    });
+}
+
 /// POST /api/playlists/{id}/finding: looks for all songs of it that nothing is known for.
 async fn start(State(state): State<Arc<AppState>>, Path(playlist_id): Path<i64>, Json(from): Json<From>) -> Response {
+    begin(&state, playlist_id, from.addon_id).await
+}
+
+async fn begin(state: &Arc<AppState>, playlist_id: i64, addon_id: String) -> Response {
     let conn = state.conn.lock().await;
-    let addon = match get_addon_checked(&conn, &from.addon_id) {
+    let addon = match get_addon_checked(&conn, &addon_id) {
         Ok((addon, _)) => addon,
         Err(answer) => return answer,
     };
@@ -154,7 +196,9 @@ async fn start(State(state): State<Arc<AppState>>, Path(playlist_id): Path<i64>,
     };
     drop(conn);
     let answer = finding.as_json(0);
-    tokio::spawn(look_for_all(state.clone(), run, from.addon_id, songs.into()));
+    let begun = Begun { playlist_id, addon_id };
+    write_note(state, &begun);
+    tokio::spawn(look_for_all(state.clone(), run, begun.addon_id, songs.into()));
     envelope::ok(answer, "ok").into_response()
 }
 
@@ -191,7 +235,9 @@ async fn look_for_all(state: Arc<AppState>, run: u64, addon_id: String, mut song
             }
         }
     }
-    finding.change(run, |search| search.stage = Stage::Ended(None));
+    if finding.change(run, |search| search.stage = Stage::Ended(None)) {
+        drop_note(&state);
+    }
 }
 
 /// Where the source has a song, kept with it. `None` when it does not, or the song is gone.
@@ -239,6 +285,7 @@ async fn stop(State(state): State<Arc<AppState>>) -> Response {
     let finding = &state.addon_state.finding;
     if let Some(search) = finding.now().1.as_mut().filter(|search| search.is_on()) {
         search.stage = Stage::Stopped;
+        drop_note(&state);
     }
     envelope::ok(finding.as_json(0), "ok").into_response()
 }

@@ -1883,11 +1883,12 @@ fn album_place(file_path: Option<&str>, source: &str, external_id: Option<&str>)
 }
 
 /// The albums of the library, or those of one name. This alone says which songs are one album:
-/// - songs with an album artist: by album name and that artist;
+/// - songs with an album artist: by album name and that artist. "A, B" is the album of "A": a source names the words'
+///   writer with one song of a film and not with the next;
 /// - songs without one: those of one album name in one folder. Their artist is the one they all have (featured artists
 ///   aside), else "Various Artists". Where the folder's songs of that name that do have an album artist all name the
 ///   same one, they join it;
-/// - songs released from a film (`album_tag`): their album artist is that of the single, so it counts only if a person
+/// - songs released from a film (`of_film`): their album artist is that of the single, so it counts only if a person
 ///   typed it. The others join the songs of that very album in their folder, else they are one album wherever they lie;
 /// - songs without an album: by their artist.
 ///
@@ -1895,11 +1896,10 @@ fn album_place(file_path: Option<&str>, source: &str, external_id: Option<&str>)
 fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album>> {
     let mut stmt = conn.prepare(
         "SELECT id, COALESCE(album, 'Unknown Album'), artist, \
-         CASE WHEN album_tag IS NULL OR json_type(user_edits, '$.album_artist') IS NOT NULL \
-              THEN NULLIF(album_artist, '') END, file_path, source, \
+         json_type(user_edits, '$.album_artist') IS NOT NULL, file_path, source, \
          COALESCE(duration, 0), NULLIF(album_art_path, ''), dominant_color, COALESCE(album, '') <> '', \
          external_id, CASE WHEN source LIKE 'server:%' OR source LIKE 'addon:%' THEN artwork_url END, NULLIF(album_artist, ''), \
-         album_tag IS NOT NULL, NULLIF(CAST(year AS INTEGER), 0), created_at \
+         album_tag, NULLIF(CAST(year AS INTEGER), 0), created_at \
          FROM songs WHERE (?2 OR missing_since IS NULL) AND (?1 IS NULL OR COALESCE(album, 'Unknown Album') = ?1) ORDER BY id",
     )?;
     let mut rows = stmt.query(rusqlite::params![only, gone])?;
@@ -1910,12 +1910,15 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
     let mut singles: HashMap<(String, String), Vec<AlbumMember>> = HashMap::new();
     while let Some(row) = rows.next()? {
         let name: String = row.get(1)?;
-        let album_artist: Option<String> = row.get(3)?;
+        let from_film = row.get::<_, Option<String>>(13)?.is_some_and(|tag| crate::album_name::of_film(&tag).is_some());
+        let of_album: Option<String> = row.get(12)?;
+        let typed: bool = row.get(3)?;
+        let album_artist = of_album.clone().filter(|_| typed || !from_film);
         let source: String = row.get(5)?;
         let member = AlbumMember {
             id: row.get(0)?,
             artist: row.get(2)?,
-            album_artist: row.get(12)?,
+            album_artist: of_album,
             duration: row.get(6)?,
             cover: row.get(7)?,
             color: row.get(8)?,
@@ -1924,7 +1927,6 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
             served: row.get::<_, Option<String>>(11)?.map(|url| (source.clone(), url)),
         };
         let has_album: bool = row.get(9)?;
-        let from_film: bool = row.get(13)?;
         let place = || -> rusqlite::Result<String> {
             let (path, id): (Option<String>, Option<String>) = (row.get(4)?, row.get(10)?);
             Ok(album_place(path.as_deref(), &source, id.as_deref()))
@@ -1964,6 +1966,16 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
         let artist = artist.unwrap_or_else(|| common_artist(&songs));
         // two folders that come to the same name and artist are one tile: nothing could tell them apart
         found.entry((key.0, artist)).or_default().extend(songs);
+    }
+    // in order of the artist, so "A" stands before "A, B"
+    let keys: Vec<(String, String)> = found.keys().cloned().collect();
+    for (at, (name, artist)) in keys.iter().enumerate() {
+        let first = keys[..at].iter().find(|(n, a)| n == name && artist.strip_prefix(a.as_str()).is_some_and(|more| more.starts_with(", ")));
+        if let Some(first) = first
+            && let Some(songs) = found.remove(&keys[at])
+        {
+            found.entry(first.clone()).or_default().extend(songs);
+        }
     }
     let mut albums: Vec<Album> = found
         .into_iter()
@@ -2892,6 +2904,27 @@ mod tests {
         .unwrap();
         let (albums, _) = list_albums(&conn).unwrap();
         assert_eq!((&albums[0]["source"], &albums[0]["artwork_url"]), (&"addon:youtube".into(), &"https://pictures.test/harbor.jpg".into()));
+    }
+
+    #[test]
+    fn a_soundtrack_is_one_album_whatever_else_its_songs_say() {
+        let conn = test_db();
+        conn.execute_batch(
+            r#"INSERT INTO songs (id, title, artist, album, album_tag, album_artist, source, external_id, created_at, updated_at) VALUES
+               (1, 'One', 'X', 'Harbor', NULL, 'Mira', 'addon:youtube', 'a', '', ''),
+               (2, 'Two', 'Y', 'Harbor', 'Harbor (Original Motion Picture Soundtrack)', 'Mira', 'addon:youtube', 'b', '', ''),
+               (3, 'Three', 'Z', 'Harbor', NULL, 'Mira, Ola', 'addon:youtube', 'c', '', ''),
+               (4, 'Four', 'Z', 'Harbor', 'Four (From "Harbor")', 'Z', 'addon:youtube', 'd', '', ''),
+               (5, 'Five', 'Miraculous', 'Harbor', NULL, 'Miraculous', 'addon:youtube', 'e', '', '')"#,
+        )
+        .unwrap();
+        let found: Vec<(String, Vec<i64>)> = albums(&conn, None, false)
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.artist, a.songs.iter().map(|s| s.id).collect()))
+            .collect();
+        // a single of a film joins where one album alone has its name
+        assert_eq!(found, [("Mira".into(), vec![1, 2, 3]), ("Miraculous".into(), vec![5]), ("Z".into(), vec![4])]);
     }
 
     #[test]

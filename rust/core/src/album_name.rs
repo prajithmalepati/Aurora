@@ -1,16 +1,69 @@
 //! The album a song stands under, from the name its file or its server gives.
 
+use std::borrow::Cow;
+
+use crate::db::videos::LANGUAGES;
+
 /// A song released from a film stands under its film: `Paper Lanterns (From "Harbor Lights") - Single` is on
 /// "Harbor Lights". The bracket at the end begins with From, Music from or Songs from and ends with the one name it has
-/// in quotes. Any other name stays as it is.
-pub(crate) fn shown(name: &str) -> &str {
-    of_film(name).unwrap_or(name)
+/// in quotes; one with a language may follow. And "Harbor Lights (Original Motion Picture Soundtrack)" is "Harbor Lights",
+/// so that one film is one album. Any other name stays as it is.
+pub(crate) fn shown(name: &str) -> Cow<'_, str> {
+    of_film(name).map(Cow::Borrowed).or_else(|| of_soundtrack(name)).unwrap_or(Cow::Borrowed(name))
 }
 
-fn of_film(name: &str) -> Option<&str> {
+/// The film a song was released from, if the album is a single's.
+pub(crate) fn of_film(name: &str) -> Option<&str> {
     let name = name.trim_end();
     let name = name.strip_suffix(" - Single").or_else(|| name.strip_suffix(" - EP")).unwrap_or(name);
-    quoted(source(last_bracket(name.trim_end())?.trim())?.trim_end())
+    quoted(source(last_bracket(without_language(name.trim_end()))?.trim())?.trim_end())
+}
+
+/// The name of a soundtrack without the words that say only that it is one. Its language stays: a film has one for each.
+fn of_soundtrack(name: &str) -> Option<Cow<'_, str>> {
+    let name = name.trim_end();
+    let rest = without_language(name);
+    let film = match last_bracket(rest) {
+        Some(text) if says_soundtrack(text) => &rest[..rest.len() - text.len() - 2],
+        Some(_) => return None,
+        None => {
+            let at = rest.rfind(" - ").max(rest.rfind(": "))?;
+            if !says_soundtrack(&rest[at + 2..]) {
+                return None;
+            }
+            &rest[..at]
+        }
+    }
+    .trim_end();
+    let language = name[rest.len()..].trim_start();
+    match (film.is_empty(), language.is_empty()) {
+        (true, _) => None,
+        (_, true) => Some(Cow::Borrowed(film)),
+        _ => Some(Cow::Owned(format!("{film} {language}"))),
+    }
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+}
+
+fn says_soundtrack(text: &str) -> bool {
+    const ALSO: [&str; 12] = ["original", "official", "motion", "picture", "movie", "film", "the", "television", "tv", "series", "game", "video"];
+    let words = words(text);
+    let (names, rest): (Vec<_>, Vec<_>) = words.iter().partition(|w| ["soundtrack", "ost"].contains(&w.as_str()));
+    !names.is_empty() && rest.iter().all(|w| ALSO.contains(&w.as_str()))
+}
+
+/// Without a bracket at the end that says only a language: "[TELUGU]".
+fn without_language(name: &str) -> &str {
+    let is_language = |text: &str| {
+        let words = words(text);
+        !words.is_empty() && words.iter().all(|w| LANGUAGES.contains(&w.as_str()))
+    };
+    match last_bracket(name) {
+        Some(text) if is_language(text) => name[..name.len() - text.len() - 2].trim_end(),
+        _ => name,
+    }
 }
 
 /// What stands in the bracket the name ends with. The film's own name may have brackets too.
@@ -94,6 +147,25 @@ mod tests {
             (r#"Paper Lanterns ( From " Harbor Lights " ) "#, "Harbor Lights"),
             (r#"(From "Harbor Lights")"#, "Harbor Lights"),
             (r#"紙灯籠 (From "港の灯")"#, "港の灯"),
+            (r#"Paper Lanterns (From "Harbor Lights") [TELUGU]"#, "Harbor Lights"),
+            (r#"Paper Lanterns (From "Harbor Lights")(Tamil) - Single"#, "Harbor Lights"),
+        ] {
+            assert_eq!(shown(name), film, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_soundtrack_has_the_name_of_its_film() {
+        for (name, film) in [
+            ("Harbor Lights (Original Motion Picture Soundtrack)", "Harbor Lights"),
+            ("Harbor Lights [Original Soundtrack] ", "Harbor Lights"),
+            ("Harbor Lights (OST)", "Harbor Lights"),
+            ("Harbor Lights - Original Motion Picture Soundtrack", "Harbor Lights"),
+            ("Harbor Lights: The Original Motion Picture Soundtrack", "Harbor Lights"),
+            ("Harbor - Lights (Original Soundtrack)", "Harbor - Lights"),
+            ("Harbor Lights (Part 2) (Original Motion Picture Soundtrack)", "Harbor Lights (Part 2)"),
+            ("Harbor Lights (Original Motion Picture Soundtrack) [TELUGU]", "Harbor Lights [TELUGU]"),
+            ("Harbor Lights (Telugu) [Original Motion Picture Soundtrack]", "Harbor Lights (Telugu)"),
         ] {
             assert_eq!(shown(name), film, "{name}");
         }
@@ -107,6 +179,13 @@ mod tests {
             "Harbor Lights",
             "Harbor Lights (Deluxe Edition)",
             "Harbor Lights - Single",
+            "Harbor Lights [TELUGU]",
+            "Harbor Lights (Original Motion Picture Score)",
+            "Harbor Lights (Original Motion Picture Soundtrack, Vol. 2)",
+            "Harbor Lights (Original Motion Picture Soundtrack) (Deluxe)",
+            "(Original Motion Picture Soundtrack)",
+            "Original Soundtrack",
+            "Ost",
             r#"From "Harbor Lights""#,
             "Paper Lanterns (From Harbor Lights)",
             "Paper Lanterns (灯 from HARBOR LIGHTS)",

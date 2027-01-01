@@ -100,6 +100,13 @@ describe("covers", () => {
     expect(keys[0]).toBe(keys[1])
   })
 
+  it("names the music director of a film with every song of it, and nobody for a compilation", () => {
+    const { artist } = buildIndex(library([
+      { artist: "Ava", album_artist: "Mira" }, { artist: "MIRA, Ben", album_artist: "Mira" }, { artist: "Cleo", album_artist: "Various Artists" },
+    ])).facets
+    expect(artist.values.map((v) => [v.label, v.total])).toEqual([["Mira", 2], ["Ava", 1], ["Ben", 1], ["Cleo", 1]])
+  })
+
   it("ignores the case of the names, not the accents", () => {
     const [a, b, c] = covers(
       library([{ album: "Hits", artist: "Ana" }, { album: "HITS", artist: "ana" }, { album: "Hits", artist: "Aná" }]),

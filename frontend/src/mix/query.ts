@@ -65,7 +65,7 @@ function term(index: LibraryIndex, group: GroupId, value: string, notes: Set<str
         ? "Genre matches by “contains”, ignoring case: “Pop” also takes “Synthpop”."
         : "Artist matches by “contains”, ignoring case: “Air” also takes “Jefferson Airplane”.",
     )
-    const terms = ways.map((quoted) => `${group}:${quoted}`)
+    const terms = ways.flatMap((quoted) => (group === "artist" ? [`artist:${quoted}`, `albumartist:${quoted}`] : [`genre:${quoted}`]))
     return terms.length > 1 ? `(${terms.join(" OR ")})` : terms[0]
   }
   const named = (group === "tag" ? index.tags : index.playlists).find((n) => String(n.id) === value)

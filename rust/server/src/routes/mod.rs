@@ -27,6 +27,7 @@ pub(crate) mod update;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};
+pub use finding::go_on as go_on_finding;
 pub use details::{edit_details, restore_details, use_file_details};
 pub use filter::filter_endpoint;
 pub use folders::{get_folder_tree, get_folder_songs, make_folder_playlists};
