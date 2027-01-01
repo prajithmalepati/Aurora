@@ -214,11 +214,13 @@ async function youTube() {
   await words("YouTube in Settings")
   await page(`document.querySelector("[data-yt-dlp-file]")?.parentElement.scrollIntoView({ block: "center" }); return true`)
   await picture("61-youtube-on")
-  const found = await page(`const h = { "X-Aurora-Token": window.__AURORA_TOKEN__ }, t = []; let title
-    for (const q of ["one", "two", "three"]) { const from = performance.now(); const r = await (await fetch(window.__AURORA_BASE_URL__ + "/api/addons/aurora.youtube/search?q=" + q, { headers: h })).json(); t.push(Math.round(performance.now() - from)); title = r.data?.tracks[0]?.title ?? r.detail }
-    return { title, t }`)
-  log("three searches, in ms:", q(found?.t))
-  check(`Python has what yt-dlp needs (${found?.title})`, found?.title === "All well")
+  // one by one: a slow emulator needs longer for three than the window has for an answer
+  const found = []
+  for (const word of ["one", "two", "three"])
+    found.push(await page(`const from = performance.now(); const r = await (await fetch(window.__AURORA_BASE_URL__ + "/api/addons/aurora.youtube/search?q=${word}", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } })).json()
+      return { title: r.data?.tracks?.[0]?.title ?? JSON.stringify(r).slice(0, 200), ms: Math.round(performance.now() - from) }`))
+  log("three searches:", q(found))
+  check(`Python has what yt-dlp needs (${found[0]?.title ?? found[0]})`, found.every((f) => f?.title === "All well"))
   await library("YouTube")
   await page(`const i = document.querySelector(".view-search input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "tone"); i.dispatchEvent(new Event("input", { bubbles: true }))`)
   await until("a song is found", `return document.querySelector("[data-scroll-main]")?.innerText.includes("All well")`, 20)
