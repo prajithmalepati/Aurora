@@ -496,6 +496,13 @@ mod tests {
         let port = keeps(dir.path(), COPY);
         // what the sidecar tries before it removes a copy
         let may_go = || File::open(&copy).unwrap().try_lock().is_ok();
+        // on Linux a program that another test starts just now has the file, and its lock, until it runs
+        let goes = || {
+            (0..100).any(|_| may_go() || {
+                std::thread::sleep(Duration::from_millis(20));
+                false
+            })
+        };
 
         let audio = AudioState::default();
         let ways: [fn(&AudioState, &str); 3] = [
@@ -510,10 +517,10 @@ mod tests {
             audio.hold("a", held);
             assert!(!may_go());
             let_go(&audio, "a");
-            assert!(may_go());
+            assert!(goes());
         }
         audio.hold("a", resolve_song(port, "t", 7).unwrap().1);
-        assert!(may_go(), "a voice that was unloaded while it loaded holds nothing");
+        assert!(goes(), "a voice that was unloaded while it loaded holds nothing");
 
         assert_eq!(resolve_song(port, "t", 8).unwrap_err(), "song has no local file", "one without a copy");
         std::fs::remove_file(&copy).unwrap();
