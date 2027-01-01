@@ -33,6 +33,8 @@ httpdate = "1"
 lindera = { version = "7.4.2", default-features = false, features = ["embed-ipadic"] }
 pinyin = "0.11"
 any_ascii = "0.3"
+# accents taken off what is searched for
+unicode-normalization = "0.1"
 
 # where Aurora judges certificates itself: see `roots` in proxy.rs
 [target.'cfg(any(windows, target_os = "android"))'.dependencies]

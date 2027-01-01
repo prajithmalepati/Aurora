@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest"
-import { buildIndex, fold, loadIndex, type GroupId, type LibraryIndex } from "../index"
+import { fold } from "@/lib/finder"
+import { buildIndex, loadIndex, type GroupId, type LibraryIndex } from "../index"
 import { wall } from "../model"
 import { library } from "./library"
 

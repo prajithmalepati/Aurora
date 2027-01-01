@@ -2,6 +2,7 @@
    folded search text, sort orders), so that filtering only walks arrays. */
 import { api } from "@/lib/api"
 import { artistKey, artistsOf, firstArtist } from "@/lib/artists"
+import { searchText } from "@/lib/finder"
 
 export interface Named {
   id: number
@@ -68,7 +69,7 @@ export interface LibraryIndex {
   id: Int32Array
   /** seconds, 0 where unknown */
   duration: Int32Array
-  /** folded "title artist album" */
+  /** title, artist and album as `searchText` */
   search: string[]
   facets: Record<GroupId, Facet>
   /** song to cover: one cover per album, and one per song without an album */
@@ -81,18 +82,6 @@ export interface LibraryIndex {
   order: Record<Arrange, Int32Array>
   /** all songs by disc, track and id: how they stand under their cover */
   trackOrder: Int32Array
-}
-
-const LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d" }
-
-/** Lower case without accents. Marks that are letters' own (kana, Indic vowels) stay. */
-export function fold(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .normalize("NFC")
-    .replace(/[øłđ]/g, (c) => LETTERS[c])
 }
 
 const LENGTHS: Record<string, string> = { short: "Under 3 min", mid: "3 to 5 min", long: "Over 5 min" }
@@ -291,7 +280,7 @@ function* indexSteps(data: LibraryIndexData): Generator<void, LibraryIndex> {
   yield
   const facets = yield* buildFacets(data)
   yield
-  const search = songs.id.map((_, i) => fold(`${songs.title[i] ?? ""} ${songs.artist[i] ?? ""} ${songs.album[i] ?? ""}`))
+  const search = songs.id.map((_, i) => searchText([songs.title[i], songs.artist[i], songs.album[i]]))
   yield
   const order = yield* buildOrders(songs, covers.coverOf, covers.coverSong)
   yield

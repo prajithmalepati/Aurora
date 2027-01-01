@@ -89,6 +89,7 @@ function App() {
   const songsLoading = useSongStore((state) => state.loading)
   const songsError = useSongStore((state) => state.error)
   const lastSearch = useSongStore((state) => state.lastSearch)
+  const near = useSongStore((state) => state.near)
   const totalCount = useSongStore((state) => state.totalCount)
   const view = useSongStore((state) => state.view)
   const setView = useSongStore((state) => state.setView)
@@ -149,7 +150,7 @@ function App() {
   const activeSearch = view.kind === "recently-added" ? "" : searchQuery.trim()
   useEffect(() => {
     if ((useSongStore.getState().lastSearch ?? "") === activeSearch) return
-    const timer = setTimeout(() => fetchSongs(activeSearch || undefined), 300)
+    const timer = setTimeout(() => fetchSongs(activeSearch || undefined), 120)
     return () => clearTimeout(timer)
   }, [activeSearch, fetchSongs])
 
@@ -227,7 +228,7 @@ function App() {
             shelf={{ songs: searching ? [] : songs, onPlay: handlePlaySong }}
             pending={songsLoading}
             shuffleLabel="Shuffle all songs"
-            search={!phone || searching ? { value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums...", focus: searching } : undefined}
+            search={!phone || searching ? { value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums, tags...", focus: searching } : undefined}
           />
           <div className="px-4 md:px-4">
           {/* Source filter chips — visible when there is another source or a filter is active */}
@@ -265,6 +266,7 @@ function App() {
             </div>
           )}
           <OnlineResults searchQuery={searchQuery} source={sourceFilter} />
+          {near && lastSearch && <p role="status" className="px-4 pb-3 text-[13px] text-[var(--text-2)]">Nothing is called “{lastSearch}”. These come close:</p>}
           <SongTable
             songs={songs}
             // typing on from nothing found: what it says stays until the answer is there

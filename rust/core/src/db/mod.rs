@@ -23,6 +23,7 @@ mod migrations;
 mod path_finder;
 pub mod queries;
 pub mod scrobble;
+pub mod search;
 pub mod servers;
 pub mod sought;
 pub mod tag_io;

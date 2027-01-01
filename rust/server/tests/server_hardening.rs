@@ -447,8 +447,9 @@ async fn song_search_escapes_like_wildcards() {
     for t in ["100% Pure", "1000 Pure", "a_b", "axb", "back\\slash"] {
         make_song(&app, t, "Art").await;
     }
-    assert_eq!(search_titles(&app, "100%").await, vec!["100% Pure"]);
-    assert_eq!(search_titles(&app, "a_b").await, vec!["a_b"]);
+    // with a letter or a digit in it a sign does not count, and a word may go on
+    assert_eq!(search_titles(&app, "100%").await, vec!["100% Pure", "1000 Pure"]);
+    assert_eq!(search_titles(&app, "_").await, vec!["a_b"]);
     assert_eq!(search_titles(&app, "\\").await, vec!["back\\slash"]);
     assert_eq!(search_titles(&app, "%").await, vec!["100% Pure"]);
 }

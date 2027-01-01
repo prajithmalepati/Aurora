@@ -156,6 +156,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "unicode-normalization",
  "webpki-root-certs",
  "windows-sys 0.101.0",
  "wiremock",

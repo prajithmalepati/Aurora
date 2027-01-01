@@ -1,5 +1,12 @@
 # Guide
 
+## Search
+
+Type into the search field of **All Songs** what you remember, in any order: `tum hi ho arijit`, or `queen 1979`. Aurora looks in titles, artists, albums, your own tags, genres and years. Capitals, accents and signs do not count, so `beyonce` finds Beyoncé and `acdc` AC/DC. The best match comes first; any column heading still sorts the list your way.
+
+- **Written differently?** When nothing is called what you typed, Aurora shows what comes close: one letter wrong or missing, or an Indian word written another way in Latin letters, such as `bahubali` for Baahubali. Titles in Telugu, Hindi, Tamil, Korean, Japanese, Russian and other scripts are found by their sound: `mahanati` finds మహానటి.
+- **Only know a line?** Type three words or more of it. Songs whose lyrics you have opened before are found by any line, which then stands under the title.
+
 ## Queries
 
 To write one, open **Mix** and press **Spell it out**. A query combines tag names, playlist names and conditions. Upper and lower case make no difference.

@@ -92,9 +92,10 @@ const LOOKS: Record<ColumnId, Omit<ColumnDef, "id" | "fixed" | "minWidth">> = {
               </span>
               <SourceMark song={song} />
             </div>
-            {!ctx.artistShown && (
+            {(!ctx.artistShown || song.line) && (
               <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
-                {displayArtist(song)}
+                {!ctx.artistShown && displayArtist(song)}
+                {song.line && <span className="text-[var(--text-3)]">{ctx.artistShown ? "" : " · "}“{song.line}”</span>}
               </span>
             )}
           </div>

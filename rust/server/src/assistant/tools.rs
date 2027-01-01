@@ -155,7 +155,7 @@ fn search(conn: &Connection, args: Search) -> Answer {
         // a filter counts the names of playlists as tags: read as they are, the songs have their own only
         (queries::get_songs_by_ids(conn, &ids_of(&found)).map_err(broken)?, total)
     } else {
-        queries::list_songs(conn, Some(&args.query), None, "title", "asc", PAGE as i64, offset).map_err(broken)?
+        queries::list_songs(conn, Some(&args.query), None, queries::BEST_FIRST, "asc", PAGE as i64, offset).map_err(broken)?
     };
     Ok(json!({"total": total, "offset": args.offset, "songs": songs.iter().map(song).collect::<Vec<_>>()}))
 }
