@@ -184,6 +184,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     blm: prog(S.VS_FULL, S.FS_BLOOM),
     comp: prog(S.VS_FULL, S.FS_COMP),
     gls: prog(S.VS_GL, S.FS_GL),
+    layer: prog(S.VS_FULL, S.FS_LAYER),
   }
 
   const texture = () => {
@@ -222,8 +223,8 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     floors.set(gl, floor)
     sharpAslant(floor)
   }
-  const [from, onto] = [gl.createFramebuffer(), gl.createFramebuffer()]
-  made.push(() => [from, onto].forEach((f) => gl.deleteFramebuffer(f)))
+  const onto = gl.createFramebuffer()
+  made.push(() => gl.deleteFramebuffer(onto))
 
   const small = (w: number, h: number, d: Uint8Array | null, wrap: number) => {
     const t = texture()
@@ -299,7 +300,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     }
     return made
   }
-  return { HDR, SCENE, programs, aurora, thumbs, hi, sharp, floor, from, onto, noise, env, wall, ground, empty, target, drop, free }
+  return { HDR, SCENE, programs, aurora, thumbs, hi, sharp, floor, onto, noise, env, wall, ground, empty, target, drop, free }
 }
 
 export function createRoom(
@@ -547,12 +548,17 @@ export function createRoom(
     },
     floorPicture: (floorLayer, wallLayer) => {
       if (lost || wallLayer >= layers) return
-      // not copyTexSubImage3D: Android's emulator leaves the layer empty and reports no error
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, res.from)
-      gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, res.thumbs, 0, wallLayer)
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, res.onto)
-      gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, res.floor, 0, floorLayer)
-      gl.blitFramebuffer(0, 0, 144, 144, 0, 0, 144, 144, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+      // drawn, not copied: on Android's emulator copyTexSubImage3D and blitFramebuffer leave the layer empty, without an error
+      gl.bindFramebuffer(gl.FRAMEBUFFER, res.onto)
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, res.floor, 0, floorLayer)
+      gl.viewport(0, 0, 144, 144)
+      gl.disable(gl.BLEND)
+      gl.bindVertexArray(res.empty)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, res.thumbs)
+      gl.useProgram(res.programs.layer.p)
+      set(res.programs.layer, { uArr: 0, uLayer: wallLayer })
+      full()
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     },
     floorDone: () => {
