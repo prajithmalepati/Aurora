@@ -78,7 +78,7 @@ export function GoesWith({ playlistId, songs }: { playlistId: number; songs: Pla
   if (place === "library" && found === "asking") return null
   return (
     <section className="goes" aria-label="Goes with this playlist">
-      <header>
+      <div className="goes-head">
         <h2 className="sec-title">Goes with this playlist</h2>
         {source && (
           <button type="button" className="btn-quiet btn-sm" onClick={() => turnTo(place === "library" ? "youtube" : "library")}>
@@ -91,7 +91,7 @@ export function GoesWith({ playlistId, songs }: { playlistId: number; songs: Pla
             Others
           </button>
         )}
-      </header>
+      </div>
       {found === "asking" && <p role="status">Asking YouTube…</p>}
       {found === "failed" && <p role="status">{place === "youtube" ? "YouTube did not answer." : "Your library could not be read."}</p>}
       {nothing && <p role="status">{place === "youtube" ? "YouTube has nothing else for it." : "Nothing in your library goes with it yet."}</p>}
