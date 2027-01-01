@@ -2298,7 +2298,7 @@ pub fn saved_tracks(
     addon_id: &str,
     external_ids: &[&str],
 ) -> Result<std::collections::HashMap<String, i64>> {
-    let mut stmt = conn.prepare("SELECT id FROM songs WHERE source = ?1 AND external_id = ?2")?;
+    let mut stmt = conn.prepare("SELECT id FROM songs WHERE source = ?1 AND external_id = ?2 AND missing_since IS NOT 'heard'")?;
     let source = format!("addon:{addon_id}");
     let mut saved = std::collections::HashMap::new();
     for external_id in external_ids {

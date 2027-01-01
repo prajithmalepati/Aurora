@@ -445,15 +445,23 @@ async fn a_song_that_is_only_heard_is_in_the_history_and_in_no_list_until_it_is_
     let (list, _) = brought_in(&f, &[line]).await;
     assert_eq!(songs_of(&f, list).await[0]["guest"], Value::Null);
 
+    assert_eq!(known_in_search(&f).await, Value::Null);
+
     // added, it is a song of the library with the plays it had
     let added = post(&f, &format!("/api/addons/{ID}/save"), song.clone()).await.json();
     assert_eq!((&added["data"]["play_count"], &added["data"]["guest"]), (&json!(1), &Value::Null));
     assert_eq!(post(&f, &format!("/api/addons/{ID}/save"), song.clone()).await.status, StatusCode::CONFLICT);
     assert_eq!(get(&f.app, "/api/history").await.json()["data"].as_array().unwrap().len(), 2);
+    assert_eq!(known_in_search(&f).await, added["data"]["id"]);
 
     let mut wrong = heard(now, 9_000);
     wrong["song"]["external_id"] = json!("--exec=abcd");
     assert_eq!(post(&f, &uri, wrong).await.status, StatusCode::BAD_REQUEST);
+}
+
+/// The song of the library that the first one found is, by its id.
+async fn known_in_search(f: &Fixture) -> Value {
+    search(f, "paper").await.json()["data"]["tracks"][0]["song_id"].take()
 }
 
 /// What YouTube calls a song, once it was found there.
