@@ -238,3 +238,25 @@ describe("the page YouTube", () => {
     expect(bar.button("YouTube")).toBeUndefined()
   })
 })
+
+// what it finds stays on the page: last
+describe("new to you", () => {
+  it("finds songs that are new, like those played most, once it is asked to", async () => {
+    const played = (id: number, title: string, artist: string) => ({ song: { ...saved(id, title), artist }, plays: 9, listened_ms: 1 })
+    const top = [played(1, "Tide", "Ash"), played(2, "Rain", "Moss"), played(3, "Dust", "Ash"), played(4, "Lamp", "Fen")]
+    const plain = api.get.getMockImplementation()!
+    api.get.mockImplementation((path: string) => (path.startsWith("/history/looking-back") ? Promise.resolve({ data: { top_songs: top } }) : plain(path)))
+    answers["song=2"] = () => [track("new"), track("tide", { title: "Tide (Live)" }), track("mine", { song_id: 7 })]
+    answers["song=4"] = () => [track("new"), track("other")]
+    const page = await open("")
+    expect(asked()).toEqual([])
+    await act(async () => void (page.all((props) => props.className === "btn-sec")[0].onClick as () => void)())
+    await wait(50)
+    // one of the two by Ash, and nobody answers for that one
+    expect(asked()).toHaveLength(3)
+    const text = page.text()
+    expect(text).toContain("Because you play Rain")
+    expect(text).toContain("Because you play Lamp")
+    expect([text.split("Song new").length - 1, text.includes("Song other"), text.includes("Tide (Live)")]).toEqual([1, true, false])
+  })
+})

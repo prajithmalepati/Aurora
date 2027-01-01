@@ -147,6 +147,6 @@ export function howLong(ms: number): string {
 
 export const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : more}`
 
-export async function lookBack({ from, to, step }: Period): Promise<LookingBack> {
+export async function lookBack({ from, to, step }: Pick<Period, "from" | "to" | "step">): Promise<LookingBack> {
   return (await api.get<{ data: LookingBack }>(`/history/looking-back?from=${from}&to=${to}&step=${step}`)).data
 }
