@@ -639,6 +639,9 @@ async function firstSong({ page }) {
     for (let i = 0; i < 50 && !(await follow()); i++) await sleep(100)
     check("first song: similar ones follow it", (await follow()).startsWith("Slow Harbour,"), await follow())
     check("first song: on the song page", await page.evaluate(() => document.documentElement.hasAttribute("data-night-now")))
+    const heard = async () => (await apiCall("GET", "/history?limit=5")).data.find((play) => play.song.title === "Paper Lanterns Tide")?.song
+    for (let i = 0; i < 80 && !(await heard()); i++) await sleep(100)
+    check("first song: it is in the history, and not in the library", (await heard())?.guest === true && (await apiCall("GET", "/songs?search=Paper%20Lanterns%20Tide")).meta.total === 0)
     await page.evaluate(() => window.__auroraTest.player.getState().stop())
 
     // the same with a playlist from elsewhere
