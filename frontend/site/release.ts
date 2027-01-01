@@ -7,11 +7,13 @@ export const FILES = {
   windows: at(`Aurora_${VERSION}_x64-setup.exe`),
   deb: at(`Aurora_${VERSION}_amd64.deb`),
   appimage: at(`Aurora_${VERSION}_amd64.AppImage`),
+  android: at(`Aurora_${VERSION}_arm64.apk`),
 }
 
-/** What this computer is, as far as it says so. */
-export function system(): "windows" | "linux" | null {
+/** What the visitor has in front of them, as far as it says so. */
+export function system(): "windows" | "linux" | "android" | null {
   const { userAgent } = navigator
-  if (/Android|iPhone|iPad/.test(userAgent)) return null
+  if (/Android/.test(userAgent)) return "android"
+  if (/iPhone|iPad/.test(userAgent)) return null
   return /Windows/.test(userAgent) ? "windows" : /Linux|X11/.test(userAgent) ? "linux" : null
 }

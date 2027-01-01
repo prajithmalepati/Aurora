@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Aurora, the northern lights music player for Windows and Linux</title>
+<title>Aurora, the northern lights music player for Windows, Linux and Android</title>
 <meta name="description" content="Free, open source music player. Every album gets its own northern lights. Plays your files (FLAC, MP3, Opus and more) and your Navidrome or Jellyfin server. Works offline, no account.">
 <link rel="canonical" href="https://prajithmalepati.github.io/Aurora/">
 <link rel="icon" href="../public/favicon.svg" type="image/svg+xml">
@@ -12,13 +12,13 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://prajithmalepati.github.io/Aurora/">
 <meta property="og:title" content="Aurora, the northern lights music player">
-<meta property="og:description" content="Every album has its own northern lights. Free and open source, for Windows and Linux.">
+<meta property="og:description" content="Every album has its own northern lights. Free and open source, for Windows, Linux and Android.">
 <meta property="og:image" content="https://prajithmalepati.github.io/Aurora/media/social.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aurora Music Player","alternateName":["Aurora","Aurora, the northern lights music player"],"description":"Free, open source music player for the music you own. Works offline and needs no account.","applicationCategory":"MultimediaApplication","operatingSystem":"Windows, Linux","url":"https://prajithmalepati.github.io/Aurora/","downloadUrl":"https://github.com/prajithmalepati/Aurora/releases/latest","sameAs":"https://github.com/prajithmalepati/Aurora","image":"https://prajithmalepati.github.io/Aurora/media/social.jpg","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Prajith Malepati","url":"https://github.com/prajithmalepati"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aurora Music Player","alternateName":["Aurora","Aurora, the northern lights music player"],"description":"Free, open source music player for the music you own. Works offline and needs no account.","applicationCategory":"MultimediaApplication","operatingSystem":"Windows, Linux, Android","url":"https://prajithmalepati.github.io/Aurora/","downloadUrl":"https://github.com/prajithmalepati/Aurora/releases/latest","sameAs":"https://github.com/prajithmalepati/Aurora","image":"https://prajithmalepati.github.io/Aurora/media/social.jpg","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Prajith Malepati","url":"https://github.com/prajithmalepati"}}
 </script>
 <script type="module" src="./main.ts"></script>
 </head>
@@ -42,7 +42,7 @@
         <h1>Every album has its own northern lights.</h1>
         <div class="more">
           <p>Aurora is a free, open source music player for the music you own. It works offline and needs no account.</p>
-          <p class="get"><a class="button" data-get href="https://github.com/prajithmalepati/Aurora/releases/latest">Download</a><span data-os>For Windows and Linux</span></p>
+          <p class="get"><a class="button" data-get href="https://github.com/prajithmalepati/Aurora/releases/latest">Download</a><span data-os>For Windows, Linux and Android</span></p>
         </div>
       </div>
     </div>
@@ -103,10 +103,11 @@
         <div><dt>Playing</dt><dd>Gapless, crossfade with four curves, ReplayGain, a ten band equalizer (beta), sleep timer and media keys. In a playlist you can cut off long starts and ends.</dd></div>
         <div><dt>Files</dt><dd>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora reads your music files and never changes them.</dd></div>
         <div><dt>Sorting</dt><dd>Your own tags, playlists and smart playlists, or a playlist for every folder. Aurora can watch a folder for new music.</dd></div>
-        <div><dt>Moving in</dt><dd>Bring playlists from other players as M3U, or as a CSV file from Exportify, Soundiiz or TuneMyMusic.</dd></div>
+        <div><dt>Moving in</dt><dd>Paste the link of a playlist on Spotify, Deezer, Apple Music or YouTube, or bring all your Spotify playlists at once from its data download. M3U and CSV files work too.</dd></div>
+        <div><dt>YouTube</dt><dd>Works with <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>, a program of its own that does not come with Aurora. Off until you use it.</dd></div>
         <div><dt>Queries</dt><dd>Rather type? <code>last_played:never AND added:&lt;30d</code> finds what you added this month and never played.</dd></div>
         <div><dt>History</dt><dd>Play counts and what you heard when. ListenBrainz if you connect it.</dd></div>
-        <div><dt>Lyrics</dt><dd>They follow the song line by line, from your files, your server or a lookup you turn on.</dd></div>
+        <div><dt>Lyrics</dt><dd>They follow the song line by line, from your files, your server or a lookup you turn on. Wrong ones you search again or paste, late ones you set right with one press.</dd></div>
         <div><dt>Add-ons and assistants</dt><dd>Other sources connect through an <a href="https://github.com/prajithmalepati/Aurora/blob/main/docs/addon-protocol.md">open protocol</a>. An assistant that speaks MCP can choose the music, if you let it.</dd></div>
         <div><dt>What goes online</dt><dd>At start, a request to GitHub for the newest version. Lyrics lookup, servers and ListenBrainz stay off until you turn them on. <a href="https://github.com/prajithmalepati/Aurora#what-goes-online">The full list</a></dd></div>
         <div><dt>Price</dt><dd>None. Aurora is free software under the GPL, and the <a href="https://github.com/prajithmalepati/Aurora">source</a> is open.</dd></div>
@@ -114,11 +115,12 @@
     </section>
 
     <section id="install" class="install" aria-labelledby="install-title">
-      <h2 id="install-title">Install it, choose your music folder, done</h2>
+      <h2 id="install-title">Install it, play a song, done</h2>
       <ul>
         <li data-for="windows"><h3>Windows</h3><p>Windows warns about an unknown publisher, because the installer has no paid certificate. Choose <b>More info</b>, then <b>Run anyway</b>.</p><a data-file="windows" href="https://github.com/prajithmalepati/Aurora/releases/latest">Setup (.exe)</a></li>
         <li data-for="linux"><h3>Debian and Ubuntu</h3><p>Install it with <code>sudo apt install ./Aurora_*.deb</code></p><a data-file="deb" href="https://github.com/prajithmalepati/Aurora/releases/latest">Package (.deb)</a></li>
         <li data-for="linux"><h3>Other Linux</h3><p>Make the file executable and start it.</p><a data-file="appimage" href="https://github.com/prajithmalepati/Aurora/releases/latest">AppImage</a></li>
+        <li data-for="android"><h3>Android</h3><p>For Android 8 or newer. Open the file on the phone. Android asks once whether your browser may install apps.</p><a data-file="android" href="https://github.com/prajithmalepati/Aurora/releases/latest">App (.apk)</a></li>
       </ul>
     </section>
 
@@ -134,7 +136,7 @@
       <div class="say">
         <h2>Your records are waiting.</h2>
         <div class="more">
-          <p class="get"><a class="button" data-get href="https://github.com/prajithmalepati/Aurora/releases/latest">Download</a><span data-os>For Windows and Linux</span></p>
+          <p class="get"><a class="button" data-get href="https://github.com/prajithmalepati/Aurora/releases/latest">Download</a><span data-os>For Windows, Linux and Android</span></p>
         </div>
       </div>
     </div>

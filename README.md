@@ -10,6 +10,8 @@
   <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/windows-dark.png"><img src="docs/images/windows-light.png" height="46" alt="Download for Windows"></picture></a>
   &nbsp;
   <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/linux-dark.png"><img src="docs/images/linux-light.png" height="46" alt="Download for Linux"></picture></a>
+  &nbsp;
+  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/android-dark.png"><img src="docs/images/android-light.png" height="46" alt="Download for Android"></picture></a>
 </p>
 
 <p align="center">
@@ -46,7 +48,7 @@ Rather type? There is a [query language](docs/guide.md#queries) behind it that a
 <table>
 <tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, an equalizer (beta), sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
 <tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Bring playlists over from Spotify, Deezer, Apple Music and YouTube by a link, or all your Spotify playlists at once from its data download. Aurora can watch a folder for new music</td></tr>
-<tr><td><b>Lyrics</b></td><td>They follow the song. Aurora can show how each line sounds, and what it says in English, translated on your computer</td></tr>
+<tr><td><b>Lyrics</b></td><td>They follow the song. Wrong ones are searched again or pasted, late ones set right with one press. Aurora can show how each line sounds, and what it says in English, translated on your computer</td></tr>
 <tr><td><b>Your server or cloud</b></td><td>Songs from Jellyfin, Navidrome and other music servers, or from cloud storage such as Nextcloud, stand beside your own. Keep a playlist on your computer to play it offline</td></tr>
 <tr><td><b>Looking back</b></td><td>Play counts and history, ListenBrainz</td></tr>
 <tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
@@ -63,6 +65,7 @@ Get the file for your system from the [latest release](https://github.com/prajit
 | Windows | `Aurora_…_x64-setup.exe` | Windows warns about an unknown publisher, because the installer has no paid certificate. Choose **More info**, then **Run anyway**. |
 | Debian, Ubuntu | `Aurora_…_amd64.deb` | `sudo apt install ./Aurora_…_amd64.deb` |
 | Other Linux | `Aurora_…_amd64.AppImage` | Make it executable and start it. |
+| Android 8 or newer | `Aurora_…_arm64.apk` | Open it on the phone. Android asks once whether your browser may install apps. Aurora tells you when there is a newer one. |
 
 ## What goes online
 
