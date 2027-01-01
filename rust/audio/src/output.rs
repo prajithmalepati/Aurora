@@ -344,11 +344,14 @@ impl Output for NullOutput {
                 const CHUNK_SECS: f64 = 0.01;
                 let chunk =
                     (f64::from(NULL_RATE) * CHUNK_SECS) as usize * usize::from(NULL_CHANNELS);
+                // when the next chunk is due: a sleep that lasted too long is made up for, as by a real device
+                let mut due = Instant::now();
                 while !flag.load(Ordering::Relaxed) {
                     match devices.stream(&name, breaks) {
                         Stream::Runs if speed > 0.0 => {}
                         Stream::Runs | Stream::StandsStill => {
                             thread::sleep(Duration::from_millis(5));
+                            due = Instant::now();
                             continue;
                         }
                         Stream::Ends => {
@@ -356,7 +359,6 @@ impl Output for NullOutput {
                             break;
                         }
                     }
-                    let started = Instant::now();
                     for _ in 0..chunk {
                         match source.next() {
                             Some(s) => meter.feed(s),
@@ -364,8 +366,8 @@ impl Output for NullOutput {
                         }
                     }
                     if speed.is_finite() {
-                        let budget = Duration::from_secs_f64(CHUNK_SECS / speed);
-                        thread::sleep(budget.saturating_sub(started.elapsed()));
+                        due += Duration::from_secs_f64(CHUNK_SECS / speed);
+                        thread::sleep(due.saturating_duration_since(Instant::now()));
                     } else {
                         thread::yield_now();
                     }
