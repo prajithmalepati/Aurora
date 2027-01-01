@@ -30,6 +30,7 @@ pub mod servers;
 pub mod sought;
 pub mod tag_io;
 pub mod tag_tidy;
+pub mod take_along;
 pub mod videos;
 pub mod waiting;
 

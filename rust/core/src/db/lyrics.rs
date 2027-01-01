@@ -6,6 +6,18 @@ use rusqlite::{params, Connection, OptionalExtension};
 /// Source value for a cached "nothing found online" result.
 pub const SOURCE_NONE: &str = "none";
 
+/// Words the listener took from a search.
+pub const CHOSEN: &str = "chosen";
+/// Words the listener typed or pasted.
+pub const TYPED: &str = "typed";
+/// The listener said that the song has none.
+pub const REFUSED: &str = "refused";
+
+/// Whether the listener decided about these words.
+pub fn is_own(source: &str) -> bool {
+    [CHOSEN, TYPED, REFUSED].contains(&source)
+}
+
 /// `synced` of words without times when LRCLIB was asked and had none with times.
 /// NULL means it has not been asked.
 pub const NONE_TIMED: &str = "[]";

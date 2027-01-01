@@ -2,7 +2,7 @@
 // Usage: node e2e/playback.mjs [scenario ... | --shard=1/8]   (no args = all). "mix" needs ffmpeg.
 import { fakeYouTube } from "./fakeYouTube.mjs"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -2429,6 +2429,50 @@ async function tidyTags({ page, lib }) {
   await sleep(800)
   check("tags: Undo brings it back with its song",
     (await apiCall("GET", `/songs/${song.id}`)).data.tags.includes(genre))
+}
+
+/** What was made in Aurora goes into a file, and comes back from it after a look at what it adds. */
+async function libraryFile({ page, lib }) {
+  const song = lib.get("len_45s.flac")
+  const name = "e2e taken along"
+  const made = (await apiCall("POST", "/playlists", { name })).data.id
+  await apiCall("POST", `/playlists/${made}/songs`, { song_id: song.id })
+  await apiCall("POST", `/songs/${song.id}/tags`, { tag_names: ["e2e along"] })
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("searchbox").fill("another device")
+  const setting = (id) => page.locator(`[data-setting="${id}"]`)
+  const [file] = await Promise.all([page.waitForEvent("download"), setting("library-save").getByRole("button", { name: "Save" }).click()])
+  check("library file: it is saved", /^Aurora library \d{4}-\d\d-\d\d\.json$/.test(file.suggestedFilename()), file.suggestedFilename())
+  const path = await file.path()
+
+  const choose = async () => {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), setting("library-open").getByRole("button", { name: "Choose a file" }).click()])
+    await chooser.setFiles({ name: "library.json", mimeType: "application/json", buffer: readFileSync(path) })
+  }
+  const dialog = page.getByRole("dialog")
+  await choose()
+  await dialog.getByText("You have all of it").waitFor()
+  check("library file: where it is from it adds nothing", true)
+  await dialog.getByRole("button", { name: "Done" }).click()
+  await dialog.waitFor({ state: "detached" })
+
+  await apiCall("DELETE", `/playlists/${made}`)
+  const tag = (await apiCall("GET", "/tags")).data.find((t) => t.name === "e2e along")
+  await apiCall("DELETE", `/tags/${tag.id}`)
+  await choose()
+  await dialog.getByText("This comes into your library").waitFor()
+  const lines = await dialog.locator("li").allInnerTexts()
+  check("library file: it says what is missing here", lines.join() === "1 playlist with 1 song,1 tag on your songs", lines.join())
+  check("library file: a look changes nothing", !(await apiCall("GET", "/playlists")).data.some((p) => p.name === name))
+  await shot(page, "library-file")
+  await dialog.getByRole("button", { name: "Bring it in" }).click()
+  await dialog.waitFor({ state: "detached" })
+  await page.locator(".night-sidebar").getByText(name, { exact: true }).waitFor()
+  const back = (await apiCall("GET", "/playlists")).data.find((p) => p.name === name)
+  const songs = (await apiCall("GET", `/playlists/${back.id}`)).data.songs
+  check("library file: the playlist and the tag are back", songs.length === 1 && songs[0].id === song.id && songs[0].tags.includes("e2e along"), JSON.stringify(songs.map((s) => [s.title, s.tags])))
+  await apiCall("DELETE", `/playlists/${back.id}`)
 }
 
 /** The covers stay above a list however far it is scrolled, rows end under the headings, and a press on a cover plays
@@ -5336,6 +5380,7 @@ const SCENARIOS = {
   "goes-with": goesWithPlaylist,
   "playlist-fade": playlistFade,
   "tidy-tags": tidyTags,
+  "library-file": libraryFile,
   usability,
   "usability-looks": usabilityLooks,
   "queue-restore-250": queueRestore250,

@@ -538,6 +538,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .merge(routes::proxy::router())
         .merge(routes::update::router())
         .merge(routes::tag_io::router())
+        .merge(routes::take_along::router())
         .merge(routes::facets::router())
         .merge(routes::library::router())
         .merge(routes::servers::router())

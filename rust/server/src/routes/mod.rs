@@ -21,6 +21,7 @@ mod smart_playlists;
 mod songs;
 pub mod sources;
 pub(crate) mod tag_io;
+pub(crate) mod take_along;
 mod tags;
 pub(crate) mod translator;
 pub(crate) mod update;

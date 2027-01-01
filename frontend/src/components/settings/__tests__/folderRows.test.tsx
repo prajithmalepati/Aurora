@@ -24,6 +24,7 @@ vi.mock("@/stores/playlistStore", () => ({ usePlaylistStore: { getState: () => (
 vi.mock("@/stores/songStore", () => ({ useSongStore: {} }))
 vi.mock("@/components/songs/AddSongDialog", () => ({ AddSongDialog: () => null }))
 vi.mock("@/components/menu/menuProps", () => ({ menuProps: () => ({}) }))
+vi.mock("../useLibraryFile", () => ({ useLibraryFile: () => ({ settings: [], dialogs: null }) }))
 vi.mock("../useTagFile", () => ({ useTagFile: () => ({ settings: [], dialogs: null }) }))
 vi.mock("../useTidyTags", () => ({ useTidyTags: () => ({ settings: [], dialogs: null }) }))
 
