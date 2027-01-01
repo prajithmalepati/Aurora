@@ -17,6 +17,7 @@ pub mod first_covers;
 pub mod history;
 pub mod kept;
 pub mod library_index;
+pub mod looking_back;
 pub mod lyrics;
 mod matching;
 mod migrations;

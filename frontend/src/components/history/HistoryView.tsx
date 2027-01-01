@@ -1,3 +1,4 @@
+import { ChartNoAxesColumn } from "lucide-react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { playHistory } from "@/mix/play"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -26,6 +27,7 @@ import { MoreButton } from "@/components/menu/MoreButton"
 import { useMenu } from "@/stores/menuStore"
 import { songsTarget } from "@/components/menu/targets"
 import type { HistoryEntry, HistoryPage } from "@/types/history"
+import { LookingBack } from "./LookingBack"
 
 const PAGE = 50
 const DAY_HEIGHT = 36
@@ -54,6 +56,11 @@ function useColumns(width: number | null) {
 type Line = { day: string } | { entry: HistoryEntry }
 
 export function HistoryView() {
+  const [back, setBack] = useState(false)
+  return back ? <LookingBack onBack={() => setBack(false)} /> : <Plays onLookBack={() => setBack(true)} />
+}
+
+function Plays({ onLookBack }: { onLookBack: () => void }) {
   const [read, setEntries] = useState<HistoryEntry[]>([])
   const known = useLearnt(useMemo(() => read.map((e) => e.song), [read]))
   const entries = useMemo(() => read.map((e, at) => (known[at] === e.song ? e : { ...e, song: known[at] })), [read, known])
@@ -178,7 +185,17 @@ export function HistoryView() {
         onShuffle={entries.length > 0 ? () => play({ shuffle: true }) : undefined}
         shelf={{ songs, onPlay: (_, at) => play({ at }) }}
         pending={waits}
-        tools={!phone && entries.length > 0 && <ColumnPicker columnContext="history" noRoom={noRoom} />}
+        tools={
+          entries.length > 0 && (
+            <>
+              <button type="button" className="tool" title="What you listened to in a year or a month" onClick={onLookBack}>
+                <ChartNoAxesColumn className="h-4 w-4" aria-hidden="true" />
+                <span className="head-word">Looking back</span>
+              </button>
+              {!phone && <ColumnPicker columnContext="history" noRoom={noRoom} />}
+            </>
+          )
+        }
         roomy
       />
 

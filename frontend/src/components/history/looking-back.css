@@ -1,0 +1,183 @@
+.back {
+  container: back / inline-size;
+  padding: 12px 32px 32px;
+}
+.back-say {
+  font-size: clamp(26px, 3.4vw, 40px);
+  font-weight: 560;
+  line-height: 1.15;
+  letter-spacing: -0.022em;
+  color: var(--text-2);
+  text-wrap: balance;
+}
+.back-say b {
+  font-weight: 680;
+  color: var(--text);
+}
+.back-more {
+  margin-top: 8px;
+  font-size: 15px;
+  color: var(--text-2);
+}
+.back-when {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 40px;
+  margin: 36px 0 40px;
+}
+
+/* ---------- rays ---------- */
+.rays figcaption {
+  margin-bottom: 14px;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.rays ol {
+  display: flex;
+}
+.rays li {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.rays li > :is(button, span) {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 132px;
+  padding: 0 clamp(1px, 12%, 9px);
+  border-bottom: 1px solid var(--hair-2);
+}
+.rays button {
+  cursor: pointer;
+}
+.rays button:focus-visible {
+  outline: 2px solid var(--night-lit);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+/* light: bright where it ends, gone where it stands */
+.rays i {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--night-lit) 10%, transparent),
+    color-mix(in srgb, var(--night-lit) 62%, transparent) 88%,
+    var(--night-lit) 100%
+  );
+  transform-origin: bottom;
+  opacity: 0.78;
+  transition: opacity 0.15s ease;
+  animation: ray 0.5s cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+.rays li[data-at] i {
+  opacity: 1;
+}
+.rays small {
+  display: block;
+  height: 20px;
+  padding-top: 6px;
+  overflow: visible;
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+@keyframes ray {
+  from {
+    transform: scaleY(0.3);
+    opacity: 0;
+  }
+}
+
+/* ---------- lists ---------- */
+.back-lists {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px;
+}
+.back-lists h2 {
+  padding: 0 8px 8px;
+}
+.back-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .back-row:hover {
+    background: var(--fill-soft);
+  }
+}
+.back-place {
+  flex: none;
+  width: 18px;
+  font-size: 13px;
+  text-align: right;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.back-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.back-name > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.back-name b {
+  font-weight: 560;
+  color: var(--text);
+}
+.back-name span {
+  color: var(--text-2);
+}
+.back-much {
+  flex: none;
+  font-size: 13px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+@container back (width < 860px) {
+  .back-lists {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container back (width < 620px) {
+  .back-when,
+  .back-lists {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+}
+@media (max-width: 767px) {
+  .back {
+    padding-inline: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rays i {
+    animation-name: ray-still;
+  }
+}
+@keyframes ray-still {
+  from {
+    opacity: 0;
+  }
+}

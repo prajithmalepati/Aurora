@@ -76,6 +76,12 @@ To take the rest elsewhere, right-click the playlist and choose **Save missing s
 
 A song of at least 30 seconds counts once you have listened to half of it, or to 4 minutes, whichever comes first. In a playlist where the song is trimmed, it is half of the trimmed part.
 
+## Looking back
+
+**Looking back** on the **History** page shows a year, a month or all time: how long you listened, in which months and at what hours, and the songs, albums and artists you heard most. Press a month to open it, an album or an artist to go there, or play your most played songs. In January it begins with the year that has just ended.
+
+**Save picture** makes an image of it to keep or to show around, with the northern lights of the song you played most. It is made on your computer, and nothing is sent anywhere. Songs rank by plays, albums and artists by the time you heard them; a song you skipped halfway adds its time and no play.
+
 ## Correcting a song's details
 
 Right-click a song, or several selected ones, and choose **Edit details**. What you type stays, also when Aurora reads the file again. It is kept in Aurora's library: your music files are not changed, so other programs do not see it. To go back, open the song's details and press **Use the file's details**.
