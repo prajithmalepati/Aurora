@@ -4796,6 +4796,10 @@ async function phoneTouch({ lib }) {
     }
     check("phone: no page is wider than the screen", wide.every((w) => w <= 412), wide.join())
 
+    await tab("Search")
+    await page.locator(".view-search input").fill("tone")
+    await library("All Songs")
+    check("phone: All Songs ends the search", (await page.locator(".shelf-title h1").textContent()) === "All Songs" && !(await page.locator(".view-search").count()))
     await library("Folders")
     await page.locator(".folder-tree button[title]").first().tap()
     const box = await page.getByRole("switch", { name: "Include subfolders" }).boundingBox()
@@ -4833,6 +4837,8 @@ async function phoneTouch({ lib }) {
     await sleep(900)
     const dots = await page.locator(".night-title .more").boundingBox()
     check("phone: beside the longest name its menu is on the screen", dots.x + dots.width <= 412, JSON.stringify(dots))
+    const [next, title] = await page.evaluate(() => ['.night-queued[data-away="1"] .night-caption', ".night-title"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()))
+    check("phone: the longest name leaves what comes next readable", title.top >= next.bottom, `${title.top} under ${next.bottom}`)
     await playQueue(page, songs)
     await page.getByRole("button", { name: "Open lyrics" }).tap()
     await sleep(900)

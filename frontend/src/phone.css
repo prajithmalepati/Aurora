@@ -303,6 +303,16 @@ html[data-phone] .night-title .more {
 html[data-phone="wide"] .night-title :is(h2, h2[data-size]) {
   font-size: 22px;
 }
+/* two lines each: more would lie on what comes next */
+html[data-phone] .night-title :is(h2, .night-of) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+html[data-phone="wide"] .night-title :is(h2, .night-of) {
+  -webkit-line-clamp: 1;
+}
 html[data-phone="wide"] .night-title p {
   margin-top: 0;
   font-size: 13px;

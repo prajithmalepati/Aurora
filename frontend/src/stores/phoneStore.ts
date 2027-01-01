@@ -11,8 +11,8 @@ interface PhoneState {
 
 export const usePhoneStore = create<PhoneState>(() => ({ library: false, searching: false }))
 
-// going anywhere puts the library away; only All Songs can be the search page
+// going anywhere puts the library away and ends the search; who wants the search page says so after that
 useSongStore.subscribe((s, was) => {
   if (s.view === was.view && s.scrollToTop === was.scrollToTop) return
-  usePhoneStore.setState(s.view.kind === "all-songs" ? { library: false } : { library: false, searching: false })
+  usePhoneStore.setState({ library: false, searching: false })
 })

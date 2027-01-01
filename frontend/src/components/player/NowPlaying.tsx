@@ -130,8 +130,10 @@ function Title({ song }: { song: Song }) {
     <div className="night-title has-more" ref={words} {...menuProps(target)}>
       <h2 data-size={size}>{song.title || "Untitled"}</h2>
       <p className="relative">
-        <span {...menuProps(() => (isGuest(song) ? null : artistTarget(song.artist)))}>{displayArtist(song)}</span>
-        {[album, song.year].filter(Boolean).map((part) => `, ${part}`)}
+        <span className="night-of">
+          <span {...menuProps(() => (isGuest(song) ? null : artistTarget(song.artist)))}>{displayArtist(song)}</span>
+          {[album, song.year].filter(Boolean).map((part) => `, ${part}`)}
+        </span>
         <MoreButton target={target} label={`More for ${song.title}`} className="!absolute -top-0.5 left-full ml-1" />
       </p>
     </div>
