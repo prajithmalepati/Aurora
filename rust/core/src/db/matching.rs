@@ -122,7 +122,7 @@ pub(super) fn without_film(title: &str) -> (String, Option<String>) {
     (title.to_string(), None)
 }
 
-fn before_bracket(name: &str) -> &str {
+pub(super) fn before_bracket(name: &str) -> &str {
     let at = name.find(['(', '[']).filter(|at| *at > 0);
     at.map_or(name, |at| &name[..at])
 }

@@ -36,7 +36,8 @@ interface YouTubeState {
   setQuery: (query: string) => void
   /** Ask the source for what is typed, unless the answer is here and still good. */
   load: (sourceId: string, options?: { again?: boolean }) => Promise<void>
-  addToLibrary: (guest: Song) => Promise<void>
+  /** The song it is in the library; nothing when it did not get there. */
+  addToLibrary: (guest: Song, options?: { quiet?: boolean }) => Promise<Song | undefined>
 }
 
 /** raised with every question, so that a late answer to an older one is dropped */
@@ -189,7 +190,7 @@ export const useYouTubeStore = create<YouTubeState>((set, get) => ({
     }
   },
 
-  addToLibrary: async (guest) => {
+  addToLibrary: async (guest, { quiet = false } = {}) => {
     if (!isGuest(guest) || get().adding.has(guest.id)) return
     set((s) => ({ adding: new Set(s.adding).add(guest.id) }))
     const { addonId, track } = trackOf(guest)
@@ -207,10 +208,11 @@ export const useYouTubeStore = create<YouTubeState>((set, get) => ({
       set((s) => ({ songs: swap(s.songs) }))
       // this change of the library is on the page already
       if (answered) answered = { ...answered, songs: swap(answered.songs), version: libraryVersion() }
-      toast.success(`"${song.title}" added to library`)
+      if (!quiet) toast.success(`"${song.title}" added to library`)
       void useSongStore.getState().takeInNewSongs()
       // a playlist may have waited for it
       void usePlaylistStore.getState().fetchPlaylists()
+      return song
     } catch (e) {
       if ((e as { status?: number })?.status === 409) {
         toast.info(`"${guest.title}" is already in your library`)

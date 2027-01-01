@@ -134,6 +134,15 @@ describe("similar songs from the menu", () => {
     usePlayerStore.getState().playSong(file(1, "Mine"), [file(1, "Mine")])
     await playSimilar(file(2, "Other"))
     expect(titles()).toEqual(["Other"])
-    expect(toast.info).toHaveBeenCalledWith('YouTube has no songs like "Other"')
+    expect(toast.info).toHaveBeenCalledWith('There are no songs like "Other"')
+  })
+
+  it("come from the library where YouTube is off, and none of them is the same song again", async () => {
+    useAddonStore.setState({ addons: [] })
+    api.post.mockResolvedValue({ data: [file(3, "Other (Live)"), file(4, "Rain"), file(5, "Tide")].map((song) => ({ song, why: { kind: "genre", name: "Folk" } })) })
+    await playSimilar(file(2, "Other"))
+    expect(api.post).toHaveBeenCalledWith("/songs/goes-with", { ids: [2] })
+    expect(titles()).toEqual(["Other", "Rain", "Tide"])
+    expect(api.get).not.toHaveBeenCalled()
   })
 })

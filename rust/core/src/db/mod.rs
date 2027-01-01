@@ -14,6 +14,7 @@
 pub mod brought_in;
 pub mod edits;
 pub mod first_covers;
+pub mod goes_with;
 pub mod history;
 pub mod kept;
 pub mod library_index;

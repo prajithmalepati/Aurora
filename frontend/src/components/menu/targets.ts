@@ -34,7 +34,7 @@ const about = (song: Song): About => ({
   albumBy: song.album_artist || song.artist,
   local: !!song.file_path && sourceOf(song.source).kind === "file",
   server: served(song),
-  similar: readySource() !== null,
+  similar: !isGuest(song) || readySource() !== null,
   ...(isGuest(song) ? { guest: true } : canAsk(song.source, useAddonStore.getState().addons) && { online: true }),
 })
 

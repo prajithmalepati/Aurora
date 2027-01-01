@@ -131,6 +131,32 @@ pub async fn songs_by_ids(
     }).await
 }
 
+#[derive(Deserialize)]
+pub struct GoesWithBody {
+    ids: Vec<i64>,
+    /// What must not come, as it is there already.
+    #[serde(default)]
+    not: Vec<i64>,
+    /// The playlist whose songs `ids` are.
+    playlist: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// POST /api/songs/goes-with — songs of the library that go well with the given ones, the best first, each with what
+/// speaks most for it.
+pub async fn goes_with(State(state): State<Arc<AppState>>, Json(body): Json<GoesWithBody>) -> Response {
+    let limit = body.limit.unwrap_or(30).min(200);
+    state.read(move |conn| {
+        match aurora_core::db::goes_with::goes_with(conn, &body.ids, &body.not, body.playlist, limit) {
+            Ok(songs) => envelope::ok(serde_json::json!(songs), "ok").into_response(),
+            Err(e) => {
+                eprintln!("no songs that go with others: {e}");
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "The library could not be read"}))).into_response()
+            }
+        }
+    }).await
+}
+
 /// True when the extension (case-insensitive) is a supported audio extension.
 /// Reuses the scanner's list, so every scanned file stays streamable.
 fn has_audio_extension(path: &std::path::Path) -> bool {

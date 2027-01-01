@@ -35,6 +35,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { CoverStack } from "@/components/playlists/CoverStack"
 import { FindMissing } from "@/components/playlists/FindMissing"
+import { GoesWith } from "@/components/playlists/GoesWith"
 import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
 import { onAndroid } from "@/lib/android"
@@ -514,6 +515,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           isDraggable={isDragEnabled}
           onReorder={handleReorder}
         />
+        {counted.length > 0 && !searchQuery.trim() && <GoesWith key={activePlaylist.id} playlistId={activePlaylist.id} songs={counted} />}
       </div>
 
       {editDialogOpen && (

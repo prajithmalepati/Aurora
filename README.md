@@ -54,6 +54,7 @@ Aurora for Android has the same northern lights. Choose your music folder, conne
 <table>
 <tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, an equalizer (beta), sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
 <tr><td><b>Finding a song</b></td><td>Title, artist, your own tags or a line of its lyrics, in any order. A typo is no problem, nor is another spelling: <code>bahubali</code> finds Baahubali</td></tr>
+<tr><td><b>What goes together</b></td><td>Aurora suggests songs for a playlist and says why, plays songs like the one you hear, and goes on with fitting ones when the queue ends. It learns from your playlists and listening, on your computer</td></tr>
 <tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Bring playlists over from Spotify, Deezer, Apple Music and YouTube by a link, or all your Spotify playlists at once from its data download. Aurora can watch a folder for new music</td></tr>
 <tr><td><b>Lyrics</b></td><td>They follow the song. Wrong ones are searched again or pasted, late ones set right with one press. Aurora can show how each line sounds, and what it says in English, translated on your computer</td></tr>
 <tr><td><b>Your server or cloud</b></td><td>Songs from Jellyfin, Navidrome and other music servers, or from cloud storage such as Nextcloud, stand beside your own. Keep a playlist on your computer to play it offline</td></tr>
