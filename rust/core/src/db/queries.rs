@@ -1979,7 +1979,8 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
     // in order of the artist, so "A" stands before "A, B"
     let keys: Vec<(String, String)> = found.keys().cloned().collect();
     for (at, (name, artist)) in keys.iter().enumerate() {
-        let first = keys[..at].iter().find(|(n, a)| n == name && artist.strip_prefix(a.as_str()).is_some_and(|more| more.starts_with(", ")));
+        let of_name = keys[..at].iter().rev().take_while(|(n, _)| n == name);
+        let first = of_name.filter(|(_, a)| artist.strip_prefix(a.as_str()).is_some_and(|more| more.starts_with(", "))).last();
         if let Some(first) = first
             && let Some(songs) = found.remove(&keys[at])
         {
