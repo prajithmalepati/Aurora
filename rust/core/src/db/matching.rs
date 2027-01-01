@@ -260,7 +260,7 @@ impl Matcher {
             Matcher { songs: HashMap::new(), by_code: HashMap::new(), by_loose: HashMap::new(), paths: PathFinder::default() };
         let mut stmt = conn.prepare(&format!(
             "SELECT id, title, artist, COALESCE(album_tag, album), duration, file_path, isrc, mbid, missing_since IS NOT NULL FROM songs \
-             WHERE source <> 'server:0' {only} ORDER BY id"
+             WHERE source <> 'server:0' AND missing_since IS NOT 'heard' {only} ORDER BY id"
         ))?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {

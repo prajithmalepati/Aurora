@@ -419,6 +419,43 @@ async fn similar_songs_follow_one_of_youtube_and_one_of_the_library() {
     is(&similar(&f, &format!("id={ONE}")).await, 502, "YouTube cannot be reached.");
 }
 
+#[tokio::test]
+async fn a_song_that_is_only_heard_is_in_the_history_and_in_no_list_until_it_is_added() {
+    let f = with_one_song().await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let song = json!({"external_id": ONE, "title": "Paper Boats", "artist": "Mira Vale, Fen", "duration": 200});
+    let heard = |at: u64, ms: u64| json!({"song": song, "started_at": at, "listened_ms": ms});
+    let uri = format!("/api/addons/{ID}/heard");
+    assert_eq!(post(&f, &uri, heard(now - 900, 150_000)).await.status, StatusCode::OK);
+    // told again with more of it, then another time
+    assert_eq!(post(&f, &uri, heard(now - 900, 190_000)).await.status, StatusCode::OK);
+    assert_eq!(post(&f, &uri, heard(now - 500, 5_000)).await.status, StatusCode::OK);
+    assert_eq!(post(&f, &uri, heard(now - 100, 500)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let history = get(&f.app, "/api/history").await.json();
+    let plays: Vec<_> = history["data"].as_array().unwrap().iter().map(|play| (&play["listened_ms"], &play["song"]["title"], &play["song"]["guest"])).collect();
+    assert_eq!(plays, [(&json!(5_000), &json!("Paper Boats"), &json!(true)), (&json!(190_000), &json!("Paper Boats"), &json!(true))]);
+    for list in ["/api/songs", "/api/songs?search=paper", "/api/albums"] {
+        assert_eq!(get(&f.app, list).await.json()["data"], json!([]), "{list}");
+    }
+    let back = get(&f.app, "/api/history/looking-back?from=0&to=99999999999&step=year").await.json();
+    assert_eq!((&back["data"]["plays"], &back["data"]["credits"][0]["here"]), (&json!(1), &json!(false)));
+    // a list that comes in later has a song of its own, not one that is in no library
+    let line = ImportSong { title: "Paper Boats".into(), artist: "Mira Vale".into(), duration: Some(200.0), ..ImportSong::default() };
+    let (list, _) = brought_in(&f, &[line]).await;
+    assert_eq!(songs_of(&f, list).await[0]["guest"], Value::Null);
+
+    // added, it is a song of the library with the plays it had
+    let added = post(&f, &format!("/api/addons/{ID}/save"), song.clone()).await.json();
+    assert_eq!((&added["data"]["play_count"], &added["data"]["guest"]), (&json!(1), &Value::Null));
+    assert_eq!(post(&f, &format!("/api/addons/{ID}/save"), song.clone()).await.status, StatusCode::CONFLICT);
+    assert_eq!(get(&f.app, "/api/history").await.json()["data"].as_array().unwrap().len(), 2);
+
+    let mut wrong = heard(now, 9_000);
+    wrong["song"]["external_id"] = json!("--exec=abcd");
+    assert_eq!(post(&f, &uri, wrong).await.status, StatusCode::BAD_REQUEST);
+}
+
 /// What YouTube calls a song, once it was found there.
 async fn known_as(f: &Fixture, song: i64) -> Option<String> {
     f.state.conn.lock().await.query_row("SELECT external_id FROM songs WHERE id = ?1", [song], |r| r.get(0)).unwrap()

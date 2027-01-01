@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use aurora_core::db::looking_back::{Step, looking_back};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -56,10 +57,31 @@ async fn get_history(
     }
 }
 
+#[derive(Deserialize)]
+struct StretchParams {
+    from: i64,
+    to: i64,
+    step: Step,
+}
+
+/// GET /api/history/looking-back — what was heard from one moment to another, in Unix seconds.
+async fn get_looking_back(State(state): State<Arc<AppState>>, Query(p): Query<StretchParams>) -> Response {
+    state
+        .read(move |conn| match looking_back(conn, p.from, p.to, p.step) {
+            Ok(back) => envelope::ok(serde_json::json!(back), "ok").into_response(),
+            Err(e) => {
+                eprintln!("looking back failed: {e}");
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "The history could not be read"}))).into_response()
+            }
+        })
+        .await
+}
+
 /// Routes owned by this module, merged into the API router.
 pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/history", axum::routing::get(get_history))
+        .route("/api/history/looking-back", axum::routing::get(get_looking_back))
         .route(
             "/api/smart-playlists/starter",
             axum::routing::post(super::smart_playlists::create_starter_smart_playlists),

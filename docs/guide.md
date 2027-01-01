@@ -76,6 +76,12 @@ To take the rest elsewhere, right-click the playlist and choose **Save missing s
 
 A song of at least 30 seconds counts once you have listened to half of it, or to 4 minutes, whichever comes first. In a playlist where the song is trimmed, it is half of the trimmed part.
 
+## Looking back
+
+**Looking back** on the **History** page shows a year, a month or all time: how long you listened, in which months and at what hours, and the songs, albums and artists you heard most. Press a month to open it, an album or an artist to go there, or play your most played songs. In January it begins with the year that has just ended.
+
+**Save picture** makes an image of it to keep or to show around, with the northern lights of the song you played most. It is made on your computer, and nothing is sent anywhere. Songs rank by plays, albums and artists by the time you heard them; a song you skipped halfway adds its time and no play.
+
 ## Correcting a song's details
 
 Right-click a song, or several selected ones, and choose **Edit details**. What you type stays, also when Aurora reads the file again. It is kept in Aurora's library: your music files are not changed, so other programs do not see it. To go back, open the song's details and press **Use the file's details**.
@@ -191,6 +197,7 @@ This uses a program of your own. YouTube's terms and the law of your country are
 - **Lyrics** of a song from YouTube are looked up like those of a file, if you have turned that on. Aurora asks with the names your playlist gives the song, or with the title of the video without "Official Video" and the like.
 - **Where Aurora looks for yt-dlp:** in the folders of your `PATH`, then where Scoop, winget, Chocolatey, Homebrew, pipx and uv put programs.
 - **Install Deno as well** if you install yt-dlp by hand; on Windows, **Settings, Connections** then offers it. yt-dlp needs a [JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS) for YouTube, and without one some songs may not play. Take [Deno](https://deno.com): Aurora does not read yt-dlp's own settings, so another one switched on there has no effect.
+- **What you heard:** songs you play there stand in your **History** and count in **Looking back**, also when they are not in your library. Add one later, and it keeps its plays.
 - **When YouTube refuses it:** YouTube changes often, and an older yt-dlp then stops working. Aurora says so; update yt-dlp the way you installed it (`winget upgrade yt-dlp.yt-dlp` after **Install yt-dlp**), or choose a newer file on Android. It can also refuse for a while after many searches or songs; then only waiting helps.
 - **What YouTube learns:** what you search for and the songs you play, as well as the address your connection comes from. It is asked only while you use the page, play its songs, want similar ones or let Aurora find those of a playlist, without an account and without cookies. If you have set a proxy, yt-dlp is told to use it.
 

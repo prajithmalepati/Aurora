@@ -68,6 +68,18 @@ describe("play-report: only news, once per play instance", () => {
     expect(post).toHaveBeenCalledTimes(2)
   })
 
+  it("tells of a song from outside the library with its name", async () => {
+    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
+    const post = vi.fn(() => Promise.resolve())
+    const guest = { ...makeSong(-5), album: null, duration: 200.4, source: "addon:aurora.youtube", external_id: "abc", artwork_url: "https://i/1.jpg" }
+    createPlayReport(post, guest).report("-5", BODY)
+    const song = { external_id: "abc", title: guest.title, artist: guest.artist, album: null, duration: 200, artwork_url: "https://i/1.jpg" }
+    expect(post).toHaveBeenCalledExactlyOnceWith("/addons/aurora.youtube/heard", { song, ...BODY })
+    // not known which one it was
+    createPlayReport(post).report("-5", BODY)
+    expect(post).toHaveBeenCalledOnce()
+  })
+
   it("starts anew after reset: the next loop of a repeating song", async () => {
     const { post, report } = await reporter()
     report.report("42", BODY)

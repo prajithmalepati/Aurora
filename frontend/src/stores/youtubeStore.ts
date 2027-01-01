@@ -67,6 +67,12 @@ const readyIn = (addons: Addon[]) => {
 export const useReadySource = () => useAddonStore((s) => readyIn(s.addons))
 export const readySource = () => readyIn(useAddonStore.getState().addons)
 
+/** Opens the page with a search for something. */
+export function searchOnYouTube(words: string): void {
+  useSongStore.getState().setView({ kind: "youtube" })
+  useYouTubeStore.getState().setQuery(words)
+}
+
 /** Opens the page with a search for a song, to say which one it is there. */
 export function chooseOnYouTube(song: Song): void {
   const film = song.album?.replace(/\s*[([].*$/, "")

@@ -41,6 +41,8 @@ export interface Song {
   edited?: boolean
   /** Its file is gone, or its server no longer has it. */
   missing?: boolean
+  /** It was heard from a source, and is not in the library. */
+  guest?: boolean
   /** Counted listens (listen threshold) and the last one (v2.1). */
   play_count?: number
   last_played_at?: string | null

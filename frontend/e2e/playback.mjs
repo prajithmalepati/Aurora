@@ -2,7 +2,7 @@
 // Usage: node e2e/playback.mjs [scenario ... | --shard=1/8]   (no args = all). "mix" needs ffmpeg.
 import { fakeYouTube } from "./fakeYouTube.mjs"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -639,6 +639,9 @@ async function firstSong({ page }) {
     for (let i = 0; i < 50 && !(await follow()); i++) await sleep(100)
     check("first song: similar ones follow it", (await follow()).startsWith("Slow Harbour,"), await follow())
     check("first song: on the song page", await page.evaluate(() => document.documentElement.hasAttribute("data-night-now")))
+    const heard = async () => (await apiCall("GET", "/history?limit=5")).data.find((play) => play.song.title === "Paper Lanterns Tide")?.song
+    for (let i = 0; i < 80 && !(await heard()); i++) await sleep(100)
+    check("first song: it is in the history, and not in the library", (await heard())?.guest === true && (await apiCall("GET", "/songs?search=Paper%20Lanterns%20Tide")).meta.total === 0)
     await page.evaluate(() => window.__auroraTest.player.getState().stop())
 
     // the same with a playlist from elsewhere
@@ -2262,6 +2265,33 @@ async function folderFirst({ page }) {
   await main.getByRole("button", { name: /try again/i }).waitFor()
   check("long folder: when the rest fails, no count and no songs stay", (await head.getByText(/^\d+ songs?$/).count()) === 0 && (await main.locator("tbody tr.song-row").count()) === 0)
   await page.unroute(url)
+}
+
+/** A year and a month in what was heard, and its picture. */
+async function lookingBack({ page, lib }) {
+  const now = Math.floor(Date.now() / 1000)
+  await apiCall("POST", `/songs/${lib.get("len_300s.flac").id}/played`, { started_at: now - 400, listened_ms: 300_000 })
+  await page.reload()
+  const main = page.locator("[data-scroll-main]")
+  await page.locator(".night-sidebar").getByRole("button", { name: "History", exact: true }).click()
+  await main.getByRole("button", { name: "Looking back" }).click()
+  const said = main.locator(".back-say")
+  await said.waitFor()
+  check("looking back: how long it was", /^You listened for \d+ (minute|hour)/.test(await said.innerText()), await said.innerText())
+  check("looking back: this year stands over it", (await main.locator("h1").innerText()) === String(new Date().getFullYear()))
+  check("looking back: songs, albums and artists", (await main.locator(".back-lists section").count()) === 3 && (await main.locator(".back-row").count()) >= 3)
+  await shot(page, "looking-back")
+  const month = main.locator(".rays button").first()
+  const named = (await month.getAttribute("aria-label")).split(":")[0]
+  await month.click()
+  await main.getByRole("heading", { level: 1, name: new RegExp(named) }).waitFor()
+  check("looking back: a press on a month opens it", (await main.locator(".rays").first().locator("li").count()) >= 28, named)
+  const [picture] = await Promise.all([page.waitForEvent("download"), main.getByRole("button", { name: "Save picture" }).click()])
+  check("looking back: the picture is a file", /^Aurora .+\.png$/.test(picture.suggestedFilename()) && statSync(await picture.path()).size > 50_000, picture.suggestedFilename())
+  await page.keyboard.press("Escape")
+  await main.getByRole("heading", { level: 1, name: "History" }).waitFor()
+  await main.locator("[data-at]").first().waitFor()
+  check("looking back: Escape goes back to the plays", true)
 }
 
 /** History takes a new listen while it is open, keeps the place, and says how little was heard. */
@@ -5267,6 +5297,7 @@ const SCENARIOS = {
   "listen-3": (ctx) => listenCount(ctx, 3),
   "listen-skip": listenSkip,
   "history-live": historyLive,
+  "looking-back": lookingBack,
   "playlist-fade": playlistFade,
   "tidy-tags": tidyTags,
   usability,

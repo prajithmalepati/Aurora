@@ -29,7 +29,7 @@ use crate::translator::Translator;
 use super::envelope;
 use super::finding::Finding;
 use super::lyrics::Remembered;
-use super::songs::levels_answer;
+use super::songs::{PlayedBody, levels_answer, write_down};
 use super::sources::{Call, Refusal, Sources, When};
 
 mod held;
@@ -1292,6 +1292,46 @@ pub async fn save_addon_track(
             } else {
                 (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
             }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct HeardBody {
+    song: AddonSaveTrack,
+    #[serde(flatten)]
+    played: PlayedBody,
+}
+
+/// POST /api/addons/{addon_id}/heard — a listen of a song that plays from a source without being in the library.
+pub async fn heard(State(state): State<Arc<AppState>>, Path(addon_id): Path<String>, Json(body): Json<HeardBody>) -> Response {
+    use aurora_core::db::history::MIN_HEARD_MS;
+    use aurora_core::db::queries::{HeardSong, song_heard};
+    let conn = state.conn.lock().await;
+    let (addon, _) = match get_addon_checked(&conn, &addon_id) {
+        Ok(found) => found,
+        Err(resp) => return resp,
+    };
+    let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or(""));
+    if source.is_none_or(|s| !s.has_song(&body.song.external_id)) {
+        return detail(StatusCode::BAD_REQUEST, "Invalid external id");
+    }
+    if body.played.listened_ms < MIN_HEARD_MS {
+        return detail(StatusCode::UNPROCESSABLE_ENTITY, "Listen below the play threshold");
+    }
+    let song = HeardSong {
+        title: &body.song.title,
+        artist: &body.song.artist,
+        album: body.song.album.as_deref(),
+        duration: body.song.duration,
+        external_id: &body.song.external_id,
+        artwork_url: body.song.artwork_url.as_deref(),
+    };
+    match song_heard(&conn, &addon_id, &song) {
+        Ok(id) => write_down(&state, &conn, id, &body.played),
+        Err(e) => {
+            eprintln!("a song that was heard could not be kept: {e}");
+            detail(StatusCode::INTERNAL_SERVER_ERROR, "The history could not be written")
         }
     }
 }

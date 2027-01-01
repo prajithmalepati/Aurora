@@ -751,9 +751,9 @@ fn prune_levels(dir: &std::path::Path, keep: usize) {
 }
 
 #[derive(Deserialize)]
-struct PlayedBody {
+pub(super) struct PlayedBody {
     started_at: i64,
-    listened_ms: i64,
+    pub(super) listened_ms: i64,
     span_s: Option<f64>,
     source: Option<String>,
 }
@@ -766,7 +766,6 @@ pub async fn mark_played(
     Path(song_id): Path<i64>,
     body: axum::body::Bytes,
 ) -> Response {
-    use aurora_core::db::history::{record_play, PlayError};
     let body: PlayedBody = match serde_json::from_slice(&body) {
         Ok(b) => b,
         Err(_) => {
@@ -778,8 +777,14 @@ pub async fn mark_played(
         }
     };
     let conn = state.conn.lock().await;
+    write_down(&state, &conn, song_id, &body)
+}
+
+/// Writes a listen into the history, and answers with the song.
+pub(super) fn write_down(state: &Arc<AppState>, conn: &Connection, song_id: i64, body: &PlayedBody) -> Response {
+    use aurora_core::db::history::{record_play, PlayError};
     let res = record_play(
-        &conn,
+        conn,
         song_id,
         body.started_at,
         body.listened_ms,
@@ -787,10 +792,10 @@ pub async fn mark_played(
         body.source.as_deref(),
     );
     if let Ok(r) = &res {
-        crate::routes::scrobble::on_play_recorded(&state, &conn, r.play_event_id);
+        crate::routes::scrobble::on_play_recorded(state, conn, r.play_event_id);
     }
     match res {
-        Ok(r) => match aurora_core::db::queries::get_song(&conn, song_id) {
+        Ok(r) => match aurora_core::db::queries::get_song(conn, song_id) {
             Ok(Some(mut song)) => {
                 if let Some(obj) = song.as_object_mut() {
                     obj.insert("play_count".into(), serde_json::json!(r.play_count));

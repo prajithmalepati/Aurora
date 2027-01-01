@@ -660,10 +660,10 @@ pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlit
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT * FROM (
            SELECT {columns} FROM songs
-            WHERE title = ?1 AND artist IN (?2, ?3, ?4) AND source NOT LIKE 'server:%'
+            WHERE title = ?1 AND artist IN (?2, ?3, ?4) AND source NOT LIKE 'server:%' AND missing_since IS NOT 'heard'
            UNION
            SELECT {columns} FROM songs
-            WHERE user_edits IS NOT NULL AND {} = ?1 AND {} IN (?2, ?3, ?4) AND source NOT LIKE 'server:%'
+            WHERE user_edits IS NOT NULL AND {} = ?1 AND {} IN (?2, ?3, ?4) AND source NOT LIKE 'server:%' AND missing_since IS NOT 'heard'
          ) ORDER BY missing_since IS NULL, id",
         edits::said("title"),
         edits::said("artist")

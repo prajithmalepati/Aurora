@@ -33,7 +33,7 @@ SELECT
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
     s.user_edits IS NOT NULL AS edited,
-    s.missing_since IS NOT NULL AS missing
+    CASE WHEN s.missing_since IS NULL THEN 0 WHEN s.missing_since = 'heard' THEN 2 ELSE 1 END AS missing
 FROM songs s
 LEFT JOIN song_tags st ON s.id = st.song_id
 LEFT JOIN tags t ON st.tag_id = t.id
@@ -101,6 +101,14 @@ mod col {
     pub(crate) const V21_FIELDS: usize = 29;
 }
 
+/// What the `missing` column of a song says: its file is gone, or it was heard from outside and is not in the library.
+const GONE: i64 = 1;
+const HEARD: i64 = 2;
+
+/// `missing_since` of a song that was played from a source and never added: the history keeps it, and everything that
+/// shows the library leaves it out, as it does a song whose file is gone.
+pub const ONLY_HEARD: &str = "heard";
+
 /// Append the v2.1 song fields (tag metadata and play stats), selected as the
 /// last nine columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
 fn push_v21_fields(
@@ -120,10 +128,12 @@ fn push_v21_fields(
         if row.get::<_, bool>(first + 7)? {
             obj.insert("edited".into(), true.into());
         }
-        // there only when its file is gone, or its server no longer has it
-        if row.get::<_, bool>(first + 8)? {
-            obj.insert("missing".into(), true.into());
-        }
+        // there only when its file is gone, or its server no longer has it; or when it was heard and never was in the library
+        match row.get(first + 8)? {
+            GONE => obj.insert("missing".into(), true.into()),
+            HEARD => obj.insert("guest".into(), true.into()),
+            _ => None,
+        };
     }
     Ok(song)
 }
@@ -803,7 +813,7 @@ SELECT
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
     s.user_edits IS NOT NULL AS edited,
-    s.missing_since IS NOT NULL AS missing,
+    CASE WHEN s.missing_since IS NULL THEN 0 WHEN s.missing_since = 'heard' THEN 2 ELSE 1 END AS missing,
     s.album_tag AS album_tag
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
@@ -2414,14 +2424,13 @@ pub fn save_addon_track(
     let now = chrono_now();
     let source = format!("addon:{addon_id}");
 
-    // Check duplicate
-    let exists: bool = conn.query_row(
-        "SELECT COUNT(*) FROM songs WHERE source = ?1 AND external_id = ?2",
-        rusqlite::params![source, external_id],
-        |r| r.get::<_, i64>(0),
-    )? > 0;
-    if exists {
-        return Err(anyhow::anyhow!("duplicate_addon_track"));
+    if let Some((id, only_heard)) = at_source(conn, &source, external_id)? {
+        if !only_heard {
+            return Err(anyhow::anyhow!("duplicate_addon_track"));
+        }
+        // it comes into the library with the plays it has
+        conn.execute("UPDATE songs SET missing_since = NULL, created_at = ?2, updated_at = ?2 WHERE id = ?1", rusqlite::params![id, now])?;
+        return Ok(id);
     }
 
     // Default expiry: 1 hour from now if not provided
@@ -2470,6 +2479,52 @@ pub fn save_addon_track(
             artwork_url,
             now,
             now
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// The song a source calls `external_id`, and whether it was only heard.
+fn at_source(conn: &Connection, source: &str, external_id: &str) -> rusqlite::Result<Option<(i64, bool)>> {
+    conn.query_row(
+        "SELECT id, missing_since IS ?3 FROM songs WHERE source = ?1 AND external_id = ?2 ORDER BY missing_since IS NOT NULL, id LIMIT 1",
+        rusqlite::params![source, external_id, ONLY_HEARD],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+}
+
+/// A song that plays from a source and is in no library.
+pub struct HeardSong<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: Option<&'a str>,
+    pub duration: Option<i64>,
+    pub external_id: &'a str,
+    pub artwork_url: Option<&'a str>,
+}
+
+/// The id under which the history knows a song that is heard from a source. One that is in the library is that one.
+pub fn song_heard(conn: &Connection, addon_id: &str, song: &HeardSong) -> Result<i64> {
+    let source = format!("addon:{addon_id}");
+    if let Some((id, _)) = at_source(conn, &source, song.external_id)? {
+        return Ok(id);
+    }
+    let who = crate::scanner::artists::credit(song.artist);
+    conn.execute(
+        "INSERT INTO songs (title, artist, artists, album, duration, source, external_id, artwork_url, missing_since, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, aurora_album(?4), ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+        rusqlite::params![
+            song.title,
+            who.shown,
+            serde_json::to_string(&who.each)?,
+            song.album,
+            song.duration,
+            source,
+            song.external_id,
+            song.artwork_url,
+            ONLY_HEARD,
+            chrono_now()
         ],
     )?;
     Ok(conn.last_insert_rowid())
