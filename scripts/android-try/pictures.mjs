@@ -155,7 +155,9 @@ async function upright() {
   await hold("Night on Bald Mountain")
   await tap('[role="menu"] [role="menuitem"]', "Edit details")
   await picture("08-dialog")
-  await back()
+  // Back puts the keyboard away first, on some versions of Android together with the dialog
+  for (let i = 0; i < 3 && (await page(`return !!document.querySelector("[role=dialog]")`)) === true; i++) await back()
+  check("Back closes the dialog", (await page(`return !document.querySelector("[role=dialog]")`)) === true)
   await library("Albums")
   await sleep(3)
   await picture("09-albums")
