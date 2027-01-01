@@ -422,6 +422,9 @@ h1 {
 [data-system="linux"] .install li[data-for="windows"] {
   order: 1;
 }
+[data-system="android"] .install li[data-for="android"] {
+  order: -1;
+}
 .install h3 {
   font-size: 21px;
   font-weight: 640;
