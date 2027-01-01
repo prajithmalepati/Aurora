@@ -63,7 +63,7 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
   return {
     settings: [
       {
-        id: "tags-save", group: "folders", more: true, name: "Save your tags to a file", line: "For a new computer, or to be safe.", words: "export backup portable",
+        id: "tags-save", group: "folders", more: true, name: "Save your tags to a file", line: "For another device, or to be safe.", words: "export backup portable",
         control: <Action busy={busy} onClick={() => void save()}>Save</Action>, press: () => void save(),
       },
       {

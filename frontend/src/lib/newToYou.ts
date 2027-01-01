@@ -1,4 +1,5 @@
 /* Songs that are not in the library, like those that were played most lately. Asked of YouTube when somebody wants them. */
+import { ApiError } from "@/lib/api"
 import { lookBack } from "@/lib/lookingBack"
 import { isGuest } from "@/lib/guestSongs"
 import { shuffled } from "@/lib/shuffled"
@@ -28,16 +29,23 @@ async function liked(now: number): Promise<{ most: Song[]; some: Song[] }> {
   return { most, some }
 }
 
-/** Tells of each group as it comes. False when nothing was played yet; fails when nobody answers. */
-export async function newToYou(source: string, tell: (idea: Idea) => void, now = Math.floor(Date.now() / 1000)): Promise<boolean> {
+/** Tells of each group as it comes, and at the end how many there were; fails when nobody answers. */
+export async function newToYou(source: string, tell: (idea: Idea) => void, now = Math.floor(Date.now() / 1000)): Promise<"unplayed" | number> {
   const { most, some } = await liked(now)
+  if (!some.length) return "unplayed"
   const told = new Set(most.map(nameOf))
   const answers = await Promise.allSettled(
     some.map(async (like) => {
-      const found = (await similarTo(source, like)).filter((song) => isGuest(song) && !told.has(nameOf(song)) && told.add(nameOf(song)))
+      // a song it does not have is an answer too
+      const similar = await similarTo(source, like).catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) return []
+        throw e
+      })
+      const found = similar.filter((song) => isGuest(song) && !told.has(nameOf(song)) && told.add(nameOf(song)))
       if (found.length) tell({ like, songs: found.slice(0, FROM_EACH) })
+      return found.length > 0
     }),
   )
-  if (some.length && answers.every((one) => one.status === "rejected")) throw new Error("Nobody answered")
-  return some.length > 0
+  if (answers.every((one) => one.status === "rejected")) throw new Error("Nobody answered")
+  return answers.filter((one) => one.status === "fulfilled" && one.value).length
 }

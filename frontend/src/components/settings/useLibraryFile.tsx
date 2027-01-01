@@ -40,7 +40,7 @@ export function useLibraryFile(): { settings: Setting[]; dialogs: React.ReactNod
     settings: [
       {
         id: "library-save", group: "folders", section: "Another device", name: "Save your library to a file",
-        line: "Playlists, tags, play history and your own details, for another computer or phone, or to be safe. Your music files are not in it.",
+        line: "Playlists, tags, play history and your own details, for another device, or to be safe. Your music files are not in it.",
         words: "export backup portable move transfer sync copy history new computer laptop",
         control: <Action busy={busy} onClick={save}>Save</Action>, press: save,
       },
