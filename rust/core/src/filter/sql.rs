@@ -179,7 +179,7 @@ pub fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
     // Who an album is by, as a credit is shown. Nobody stays nobody.
     conn.create_scalar_function("aurora_credit", 1, flags, |ctx| {
         let said = ctx.get_raw(0).as_str().ok();
-        Ok(said.map(|names| crate::scanner::artists::credit(names)).filter(|who| !who.each.is_empty()).map(|who| who.shown))
+        Ok(said.map(crate::scanner::artists::credit).filter(|who| !who.each.is_empty()).map(|who| who.shown))
     })?;
 
     // Does this tag name contribute `needle` to a song's tag set? A name is
