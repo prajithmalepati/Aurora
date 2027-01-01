@@ -1,6 +1,6 @@
 /* The files of the newest release. `node ../scripts/tag-version.mjs` knows nothing of this page: change the version here
    when a release is out, never before. */
-const VERSION = "2.3.0"
+const VERSION = "2.4.0"
 const at = (file: string) => `https://github.com/prajithmalepati/Aurora/releases/download/v${VERSION}/${file}`
 
 export const FILES = {
