@@ -1,4 +1,4 @@
-/* Songs from YouTube that stay on this computer once they have played, and so play without a connection or yt-dlp. */
+/* Songs from YouTube that are saved as files once they have played, and so play without a connection or yt-dlp. */
 import { create } from "zustand"
 import { api } from "@/lib/api"
 import { comesWithAurora } from "@/lib/songSource"
@@ -12,7 +12,9 @@ interface PlayedStatus {
   bytes: number
   /** in bytes, for these and the kept lists together; null is no limit */
   limit: number | null
-  /** the ids of the kept songs in the library */
+  /** there is no room for another song */
+  full: boolean
+  /** the ids of the saved songs in the library */
   here: number[]
   /** where they are */
   folder: string
@@ -22,7 +24,7 @@ interface PlayedStatus {
 
 interface Played {
   status: PlayedStatus | null
-  /** the ids of the kept songs */
+  /** the ids of the saved songs */
   here: ReadonlySet<number>
 }
 
@@ -38,7 +40,7 @@ export async function lookAtPlayed(): Promise<void> {
   }
 }
 
-/** Switched off, the kept songs are removed. Throws when that could not be done. */
+/** Switched off, no more are saved. Throws when that could not be done. */
 export async function keepPlayed(on: boolean): Promise<void> {
   try {
     show((await api.put<ApiResponse<PlayedStatus>>("/kept/played", { on })).data)
@@ -48,7 +50,7 @@ export async function keepPlayed(on: boolean): Promise<void> {
   }
 }
 
-/** Aurora's folder for these songs is made in `path` from now on, and the kept ones move there. Throws when they cannot. */
+/** Aurora's folder for these songs is made in `path` from now on, and the files move there. Throws when they cannot. */
 export async function movePlayed(path: string): Promise<void> {
   show((await api.put<ApiResponse<PlayedStatus>>("/kept/played/place", { path })).data)
 }

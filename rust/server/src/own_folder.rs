@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{Error, ErrorKind, Result};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(crate) struct OwnFolder {
     path: PathBuf,
@@ -17,10 +17,6 @@ fn refused(why: &'static str) -> Error {
 impl OwnFolder {
     pub(crate) fn new(path: PathBuf, is_ours: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
         Self { path, is_ours: Box::new(is_ours) }
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
     }
 
     fn is_ours(&self, name: &str) -> bool {
