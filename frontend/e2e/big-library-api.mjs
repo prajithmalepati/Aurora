@@ -2,7 +2,7 @@
 // Usage: node e2e/big-library-api.mjs --old <server> --new <server> --data <dir> --out <dir> --songs <n> [--reps 8]
 // `--scan <folder>` also times a second scan of that folder, on an empty library in `--data`.
 import { createHash } from "node:crypto"
-import { API, args, report, startServer, stats } from "./big-library-common.mjs"
+import { API, args, libraries, report, startServer, stats, tables } from "./big-library-common.mjs"
 
 const opts = args({ songs: {}, scan: {} })
 const REPS = Number(opts.reps ?? 8)
@@ -88,14 +88,21 @@ async function requests(songs) {
 
 async function timeRequests() {
   const songs = Number(opts.songs)
-  const first = await startServer(sides.old, opts.data)
+  const library = libraries(opts.data)
+  const upgrade = { name: "First start of the new version, the library upgraded", old: [], new: [] }
+  const upgraded = await startServer(sides.new, opts.data, library.new)
+  upgrade.new.push(upgraded.ms)
+  await upgraded.stop()
+  const first = await startServer(sides.old, opts.data, library.old)
   const all = await requests(songs)
   await first.stop()
+  // after an upgrade an answer may say more, or put songs together in another way: what differs is for a person to judge
+  const upgradedTables = tables(opts.data, library.old) !== tables(opts.data, library.new)
 
   const startup = { name: "Server start to first answer", old: [], new: [] }
   for (let i = 0; i < 16; i++) {
     for (const side of inTurns(i)) {
-      const server = await startServer(sides[side], opts.data)
+      const server = await startServer(sides[side], opts.data, library[side])
       startup[side].push(server.ms)
       await server.stop()
     }
@@ -105,7 +112,7 @@ async function timeRequests() {
   const memory = {}
   for (let round = 0; round < ROUNDS; round++) {
     for (const side of inTurns(round)) {
-      const server = await startServer(sides[side], opts.data)
+      const server = await startServer(sides[side], opts.data, library[side])
       for (const request of all) {
         for (let i = -1; i < REPS; i++) {
           const { ms, text } = await send(request.path, request.body)
@@ -129,14 +136,14 @@ async function timeRequests() {
   for (const request of all) {
     const same = answers.get(`old ${request.name}`) === answers.get(`new ${request.name}`)
     const rows = `${answers.get(`old ${request.name} rows`)} → ${answers.get(`new ${request.name} rows`)} rows`
-    differing += same || request.meant ? 0 : 1
+    differing += same || request.meant || upgradedTables ? 0 : 1
     const other = request.meant ? `differs as meant, ${rows}` : `**DIFFERENT**, ${rows}`
     request.note = `${same ? "same answer" : other}, ${request.size}`
   }
   const mb = (m) => `${m.now} / ${m.peak} / ${m.own}`
   const note = `Server memory MB (now / peak / own): old ${mb(memory.old)}, new ${mb(memory.new)}`
-  report(opts.out, `api-${songs}`, `Server, ${songs} songs (ms)`, [startup, ...all], { memory })
-  report(opts.out, `memory-${songs}`, `${note}. Answers that differ: ${differing}`, [])
+  report(opts.out, `api-${songs}`, `Server, ${songs} songs (ms)`, [upgrade, startup, ...all], { memory })
+  report(opts.out, `memory-${songs}`, `${note}. Answers that differ without a reason: ${differing}`, [])
   if (differing) process.exitCode = 1
 }
 

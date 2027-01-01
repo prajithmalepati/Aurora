@@ -1,7 +1,8 @@
 // What both measurements of a very large library share: starting a server on the generated library, and the numbers.
 import { spawn } from "node:child_process"
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 
 export const PORT = 8011
@@ -15,14 +16,30 @@ export function args(extra = {}) {
   return parseArgs({ options }).values
 }
 
-export async function startServer(bin, data) {
+/** The library each side opens. The old program made `aurora.db`; the new one gets a copy of its own, because an upgraded
+ *  library cannot be opened by the old one any more. */
+export function libraries(data) {
+  const [old, own] = ["aurora.db", "aurora-new.db"]
+  if (!existsSync(join(data, own))) copyFileSync(join(data, old), join(data, own))
+  return { old, new: own }
+}
+
+/** Which version of the library's tables this is. */
+export function tables(data, library) {
+  const db = new DatabaseSync(join(data, library), { readOnly: true })
+  const { user_version: version } = db.prepare("PRAGMA user_version").get()
+  db.close()
+  return version
+}
+
+export async function startServer(bin, data, library = "aurora.db") {
   const started = performance.now()
   const child = spawn(bin, [], {
     stdio: ["ignore", "ignore", "inherit"],
     env: {
       ...process.env,
       AURORA_DATA_DIR: data,
-      AURORA_DB_PATH: join(data, "aurora.db"),
+      AURORA_DB_PATH: join(data, library),
       AURORA_PLAYLIST_IMAGES_DIR: join(data, "playlist-images"),
       AURORA_PORT: String(PORT),
     },
