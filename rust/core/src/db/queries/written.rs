@@ -9,7 +9,7 @@ use rusqlite::{Connection, Row};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 
-use super::{Result, col, filter, pl_col};
+use super::{GONE, HEARD, Result, col, filter, pl_col};
 use crate::serializer::playlist_refs;
 
 /// Songs as the text of a JSON array.
@@ -140,8 +140,10 @@ pub(super) fn write_song(out: &mut Vec<u8>, row: &Row, kind: Kind) -> rusqlite::
     if row.get::<_, bool>(later + 7)? {
         field(out, "edited", true);
     }
-    if row.get::<_, bool>(later + 8)? {
-        field(out, "missing", true);
+    match row.get::<_, i64>(later + 8)? {
+        GONE => field(out, "missing", true),
+        HEARD => field(out, "guest", true),
+        _ => {}
     }
     out.push(b'}');
     Ok(())

@@ -6,7 +6,9 @@ import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { fetchContinuationSongs } from "@/lib/continuation"
 import { goOnSimilar } from "@/lib/similar"
 import { isGuest } from "@/lib/guestSongs"
+import type { Song } from "@/types"
 import { playsChanged } from "@/lib/playsChanged"
+import { listenReport } from "@/lib/reportListen"
 import { toast } from "@/lib/toast"
 import { cutsAreUsed, isPreviewing, usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -65,6 +67,8 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
   let extendedFor = ""
   let told = 0
   const posted = new Map<number, number>()
+  /** songs from outside the library that were handed to the player: it only knows their ids */
+  const outside = new Map<number, Song>()
   let sent = { items: "[]", rest: "", songId: 0, starts: 0, playing: false, seek: 0, queueSeq: 0 }
 
   const inTurn = <T>(job: () => Promise<T>): Promise<T> => {
@@ -105,6 +109,7 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
     const own = !adopting
     const jump = own && (now.songId !== was.songId || now.starts !== was.starts)
     const list = jump || now.items !== was.items
+    if (list) for (const song of player.queue) if (song.id < 0) outside.set(song.id, song)
     const play = own && (jump || now.playing !== was.playing) ? now.playing : null
     // the song that plays, tapped again in another list, goes on where it is, as on a computer
     const seek = own && (jump || (now.seek !== was.seek && now.queueSeq === was.queueSeq))
@@ -153,18 +158,18 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
       const before = posted.get(listen.seq)
       // told again every few seconds, and with all of it once it is over or waits
       const enough = listen.done || !playing ? 1 : AGAIN_MS
-      // the history is one of songs in the library
-      const news = !isGuest({ id: listen.songId }) && listen.listenedMs >= HEARD_MS && (before === undefined || listen.listenedMs >= before + enough)
+      const report = listenReport(listen.songId, outside.get(listen.songId), {
+        started_at: listen.startedAt,
+        listened_ms: Math.round(listen.listenedMs),
+        ...(listen.spanS ? { span_s: listen.spanS } : {}),
+      })
+      const news = report && listen.listenedMs >= HEARD_MS && (before === undefined || listen.listenedMs >= before + enough)
       if (!news) {
         if (listen.done) void link.ack([listen.seq])
         continue
       }
       posted.set(listen.seq, listen.listenedMs)
-      api.post(`/songs/${listen.songId}/played`, {
-        started_at: listen.startedAt,
-        listened_ms: Math.round(listen.listenedMs),
-        ...(listen.spanS ? { span_s: listen.spanS } : {}),
-      })
+      api.post(...report)
         .then(() => {
           playsChanged()
           if (listen.done) return link.ack([listen.seq])

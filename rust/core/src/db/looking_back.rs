@@ -46,8 +46,8 @@ pub struct HeardAlbum {
 #[derive(Debug, Serialize)]
 pub struct HeardCredit {
     pub artist: String,
-    /// the song of theirs that was heard most
-    pub song_id: i64,
+    /// a song of theirs is in the library
+    pub here: bool,
     #[serde(flatten)]
     pub heard: Heard,
 }
@@ -133,13 +133,14 @@ fn heard_before(conn: &Connection, from: i64) -> Result<Option<HashSet<i64>>> {
 
 /// `songs`: the longest heard first.
 fn by_album_and_artist(conn: &Connection, songs: &[(i64, Heard)], back: &mut LookingBack) -> Result<()> {
-    let mut stmt = conn.prepare("SELECT artist, NULLIF(TRIM(COALESCE(album, '')), ''), NULLIF(TRIM(COALESCE(album_artist, '')), '') FROM songs WHERE id = ?1")?;
+    let mut stmt = conn.prepare("SELECT artist, NULLIF(TRIM(COALESCE(album, '')), ''), NULLIF(TRIM(COALESCE(album_artist, '')), ''), missing_since IS NULL FROM songs WHERE id = ?1")?;
     let mut credits: Vec<HeardCredit> = Vec::new();
     let mut albums: Vec<(String, String, i64, Heard)> = Vec::new();
     let mut credit_at: HashMap<String, usize> = HashMap::new();
     let mut album_at: HashMap<(String, Option<String>), usize> = HashMap::new();
     for (id, heard) in songs {
-        let (artist, album, by): (String, Option<String>, Option<String>) = stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let (artist, album, by, here): (String, Option<String>, Option<String>, bool) =
+            stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         if let Some(album) = album {
             let at = *album_at.entry((album.to_lowercase(), by.as_deref().map(str::to_lowercase))).or_insert(albums.len());
             if at == albums.len() {
@@ -149,8 +150,9 @@ fn by_album_and_artist(conn: &Connection, songs: &[(i64, Heard)], back: &mut Loo
         }
         let at = *credit_at.entry(artist.clone()).or_insert(credits.len());
         if at == credits.len() {
-            credits.push(HeardCredit { artist, song_id: *id, heard: Heard::default() });
+            credits.push(HeardCredit { artist, here: false, heard: Heard::default() });
         }
+        credits[at].here |= here;
         credits[at].heard.add(heard.listened_ms, heard.plays);
     }
     credits.sort_by_key(|credit| -credit.heard.listened_ms);

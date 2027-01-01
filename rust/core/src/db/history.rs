@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension};
 const MIN_TRACK_SEC: f64 = 30.0;
 const MAX_THRESHOLD_MS: f64 = 240_000.0;
 /// What is heard this long is written down, counted or not.
-const MIN_HEARD_MS: i64 = 3_000;
+pub const MIN_HEARD_MS: i64 = 3_000;
 /// `play_events.source` of a row that has not been counted as a play. Rows
 /// written before there was such a row are all plays and never carry it.
 const UNCOUNTED: &str = "uncounted";

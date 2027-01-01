@@ -56,9 +56,9 @@ describe("timeLine", () => {
 })
 
 it("gives each artist of a credit the time it was heard", () => {
-  const credit = (artist: string, listened_ms: number, song_id: number) => ({ artist, listened_ms, plays: 1, song_id })
-  const heard = artistsHeard([credit("Sid Sriram", 50, 1), credit("Karthik, sid sriram", 30, 2), credit("AC/DC", 70, 3), credit("Unknown Artist", 900, 4)])
-  expect(heard.map((a) => [a.name, a.listened_ms, a.songId])).toEqual([["Sid Sriram", 80, 1], ["AC/DC", 70, 3], ["Karthik", 30, 2]])
+  const credit = (artist: string, listened_ms: number, here = false) => ({ artist, listened_ms, plays: 1, here })
+  const heard = artistsHeard([credit("Sid Sriram", 50), credit("Karthik, sid sriram", 30, true), credit("AC/DC", 70), credit("Unknown Artist", 900)])
+  expect(heard.map((a) => [a.name, a.listened_ms, a.here])).toEqual([["Sid Sriram", 80, true], ["AC/DC", 70, false], ["Karthik", 30, true]])
 })
 
 it("says how long in words", () => {

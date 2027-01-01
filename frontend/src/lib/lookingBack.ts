@@ -20,7 +20,7 @@ export interface LookingBack extends Heard {
   top_songs: (Heard & { song: Song })[]
   top_albums: (Heard & { album: string; artist: string; song: Song })[]
   /** everybody a credit names is in one text */
-  credits: (Heard & { artist: string; song_id: number })[]
+  credits: (Heard & { artist: string; /** a song of theirs is in the library */ here: boolean })[]
   /** "2026", "2026-11" or "2026-11-03"; only where something was heard */
   when: [string, number][]
   hours: number[]
@@ -113,8 +113,8 @@ export function hourLine(hours: number[], language?: string): Bar[] {
 
 export interface HeardArtist extends Heard {
   name: string
-  /** the one of their songs that was heard most */
-  songId: number
+  /** a song of theirs is in the library */
+  here: boolean
 }
 
 /** The artists one by one, the longest heard first. Who sings together was heard by both. */
@@ -128,7 +128,8 @@ export function artistsHeard(credits: LookingBack["credits"]): HeardArtist[] {
       if (was) {
         was.plays += credit.plays
         was.listened_ms += credit.listened_ms
-      } else artists.set(artistKey(name), { name, songId: credit.song_id, plays: credit.plays, listened_ms: credit.listened_ms })
+        was.here ||= credit.here
+      } else artists.set(artistKey(name), { name, here: credit.here, plays: credit.plays, listened_ms: credit.listened_ms })
     }
   })
   return [...artists.values()].sort((a, b) => b.listened_ms - a.listened_ms)

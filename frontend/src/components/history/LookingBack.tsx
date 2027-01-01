@@ -18,6 +18,7 @@ import { toast } from "@/lib/toast"
 import { useBackKeys } from "@/lib/useBackKeys"
 import { duration } from "@/mix/wall"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { searchOnYouTube, useReadySource } from "@/stores/youtubeStore"
 import type { Song } from "@/types"
 import "./looking-back.css"
 
@@ -65,14 +66,15 @@ interface RowProps {
   name: string
   by?: string
   much: string
-  onPress: () => void
+  onPress?: () => void
+  /** none for what is not in the library */
   target: () => Target | null
 }
 
 function Row({ at, song, name, by, much, onPress, target }: RowProps) {
   return (
     <li>
-      <div role="button" tabIndex={0} className="back-row" onClick={onPress} {...menuProps(() => target()!)} onKeyDown={(e) => onPressKeys(e, onPress)}>
+      <div className="back-row" {...(onPress && { role: "button", tabIndex: 0, onClick: onPress })} {...menuProps(target)} onKeyDown={(e) => onPress && onPressKeys(e, onPress)}>
         <span className="back-place">{at + 1}</span>
         {song && <AlbumArt song={song} size="sm" className="rounded-sm" />}
         <span className="back-name">
@@ -131,6 +133,9 @@ export function LookingBack({ onBack }: { onBack: () => void }) {
     const playable = (mixed ? shuffled(songs) : songs).filter(isPlayable)
     if (playable.length) playSong(song && playable.includes(song) ? song : playable[0], playable)
   }
+  // what is in no library is looked for where it was heard
+  const source = useReadySource()
+  const outside = (words: string) => (source ? () => searchOnYouTube(words) : undefined)
   const save = async () => {
     if (!back) return
     setSaving(true)
@@ -208,14 +213,14 @@ export function LookingBack({ onBack }: { onBack: () => void }) {
             </List>
             <List title="Albums">
               {back.top_albums.slice(0, ROWS).map(({ album, artist, song, listened_ms }, i) => {
-                const target = () => albumTarget({ name: album, artist })
-                return <Row key={song.id} at={i} song={song} name={album} by={artist} much={duration(listened_ms / 1000)} onPress={() => run("album", target())} target={target} />
+                const target = () => (song.guest ? null : albumTarget({ name: album, artist }))
+                return <Row key={song.id} at={i} song={song} name={album} by={artist} much={duration(listened_ms / 1000)} onPress={song.guest ? outside(`${album} ${artist}`) : () => run("album", target()!)} target={target} />
               })}
             </List>
             <List title="Artists">
-              {artists.slice(0, ROWS).map(({ name, listened_ms }, i) => {
-                const target = () => artistTarget(name)
-                return <Row key={name} at={i} name={name} much={duration(listened_ms / 1000)} onPress={() => run("artist", target()!)} target={target} />
+              {artists.slice(0, ROWS).map(({ name, listened_ms, here }, i) => {
+                const target = () => (here ? artistTarget(name) : null)
+                return <Row key={name} at={i} name={name} much={duration(listened_ms / 1000)} onPress={here ? () => run("artist", target()!) : outside(name)} target={target} />
               })}
             </List>
           </div>

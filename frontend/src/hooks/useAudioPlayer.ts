@@ -11,6 +11,7 @@ import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEng
 import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import { playsChanged } from "@/lib/playsChanged"
+import { listenReport, type PlayReportBody } from "@/lib/reportListen"
 import { fetchContinuationSongs } from "@/lib/continuation"
 import { goOnSimilar } from "@/lib/similar"
 import { onAndroid } from "@/lib/android"
@@ -41,13 +42,6 @@ const LATE_MS = 500
 /** It gets another such try once it has played this far past the last one. */
 const RETRY_PAST_S = 10
 
-/** Body of POST /songs/{id}/played: how much of one listen has been heard. */
-export interface PlayReportBody {
-  started_at: number
-  listened_ms: number
-  span_s?: number
-}
-
 /** The reporter of one play instance, bound to exactly one engine. It posts
  *  only what is more than it has posted before, and ignores network errors (a
  *  later post of the same listen carries the same news). reset() starts the
@@ -55,14 +49,15 @@ export interface PlayReportBody {
  *  per listen and counts it once, however often it is told. */
 export function createPlayReport(
   post: (path: string, body: unknown) => Promise<unknown>,
+  song?: Song | null,
 ) {
   let sent = 0
   return {
     report(songId: string, body: PlayReportBody) {
-      // the history is one of songs in the library
-      if (body.listened_ms <= sent || Number(songId) < 0) return
+      const report = body.listened_ms > sent && listenReport(Number(songId), song, body)
+      if (!report) return
       sent = body.listened_ms
-      post(`/songs/${songId}/played`, body).then(playsChanged).catch(() => {})
+      post(...report).then(playsChanged).catch(() => {})
     },
     reset() { sent = 0 },
     /** Has the server heard of this listen? */
@@ -398,9 +393,11 @@ function useWindowPlayer() {
 
   /** The listening state of one play instance of the song. */
   function newListen(songId: string): ListenState {
-    const reporter = createPlayReport(api.post.bind(api))
-    const bound = usePlayerStore.getState().currentSong
-    const span = listenSpanSec(bound && String(bound.id) === songId ? bound : null)
+    const { currentSong, queue } = usePlayerStore.getState()
+    const bound = currentSong && String(currentSong.id) === songId ? currentSong : null
+    // the one that fades in may not be the current song yet
+    const reporter = createPlayReport(api.post.bind(api), bound ?? queue.find((song) => String(song.id) === songId))
+    const span = listenSpanSec(bound)
     const listen: ListenState = {
       tracker: createListenTracker({ durationSec: span.durationSec, trackSec: span.trackSec }),
       startedAt: null,

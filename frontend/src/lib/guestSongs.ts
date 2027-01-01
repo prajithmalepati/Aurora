@@ -16,7 +16,8 @@ function hash(text: string): number {
   return 4294967296 * (2097151 & b) + (a >>> 0)
 }
 
-export const isGuest = (song: { id: number }) => song.id < 0
+/** Not in the library: found at a source just now, or known to the history only. */
+export const isGuest = (song: { id: number; guest?: boolean }) => song.id < 0 || song.guest === true
 
 export function guestOf(addonId: string, track: AddonSearchTrack): Song {
   const source = `addon:${addonId}`
