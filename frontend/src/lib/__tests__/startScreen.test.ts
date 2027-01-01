@@ -73,8 +73,10 @@ describe("leaveBoot", () => {
   })
 
   it("never stays for good", () => {
-    leaveBoot(songs, 1000)
+    const then = vi.fn()
+    leaveBoot(songs, then, 1000)
     vi.advanceTimersByTime(1100)
     expect(remove).toHaveBeenCalledTimes(1)
+    expect(then).toHaveBeenCalledTimes(1)
   })
 })

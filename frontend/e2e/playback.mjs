@@ -4107,6 +4107,20 @@ async function startWindow({ page }) {
       convertFileSrc: (path) => path,
       invoke: async (cmd) => (cmd !== "sidecar_endpoint" ? null : Date.now() - at < 3000 ? 0 : port),
     }
+    // the samples drawn for the graphics card (lib/warmUp.ts), and whether they still look like what they stand for
+    window.samples = []
+    new MutationObserver((list) => {
+      for (const place of list.flatMap((l) => [...l.addedNodes]).filter((n) => n.className === "warm-up")) {
+        const what = place.firstElementChild
+        const look = getComputedStyle(what)
+        window.samples.push({
+          what: what.classList[0] ?? what.localName,
+          boot: !!document.querySelector("#boot"),
+          real: what.localName === "canvas" || (look.visibility === "visible" && look.boxShadow !== "none" && look.backgroundImage !== "none"),
+          away: place.inert && Number(getComputedStyle(place).opacity) <= 0.01 && document.querySelectorAll(".warm-up").length === 1,
+        })
+      }
+    }).observe(document, { childList: true, subtree: true })
   }, { port: Number(new URL(API).port), token: TOKEN })
   born = Date.now()
   await late.goto(APP)
@@ -4122,6 +4136,11 @@ async function startWindow({ page }) {
   await late.locator("#boot").waitFor({ state: "detached" })
   await late.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
   await late.locator("tr[data-at]").first().waitFor()
+  await late.waitForFunction(() => window.samples.length === 4 && !document.querySelector(".warm-up"), null, { timeout: 8000 }).catch(() => {})
+  const samples = await late.evaluate(() => ({ all: window.samples, left: document.querySelectorAll(".warm-up").length }))
+  check("start: a menu, a dialog, a panel and the wave are drawn once, unseen, and go again",
+    samples.all.map((s) => s.what).join() === "menu,dialog,side-panel,canvas" && samples.all.every((s) => s.real && s.away && !s.boot) && samples.left === 0,
+    JSON.stringify(samples))
   check("start: then only the named port is asked", asked.length > 0 && asked.every((a) => a.url.startsWith(`${API}/`)), JSON.stringify(asked.slice(0, 3)))
   await late.close()
 }
