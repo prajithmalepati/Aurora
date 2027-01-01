@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Song } from "@/types"
 import { folderOf } from "@/lib/folderOf"
 import { headingFor, headOf, itemsFor } from "../items"
+import { onTheWay } from "../hover"
 import { isMenuKey, place, step } from "../keys"
 import { albumTarget, queueTarget, songsTarget } from "../targets"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -16,6 +17,26 @@ vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: (
 const music: Music = { load: () => Promise.resolve([] as Song[]) }
 const labels = (t: Target) => itemsFor(t).map((g) => g.map((i) => i.label))
 const one: Target = { kind: "songs", music, count: 1, album: "A", artist: "B", local: true }
+
+describe("the way into the list beside the menu", () => {
+  const from = { x: 200, y: 300 }
+  const right = { left: 284, right: 572, top: 290, bottom: 600 }
+
+  it("is what lies between the entry and its list", () => {
+    expect(onTheWay(from, { x: 230, y: 330 }, right)).toBe(true)
+    expect(onTheWay(from, { x: 280, y: 590 }, right)).toBe(true)
+    // straight down, back, and up
+    expect(onTheWay(from, { x: 202, y: 340 }, right)).toBe(false)
+    expect(onTheWay(from, { x: 150, y: 310 }, right)).toBe(false)
+    expect(onTheWay(from, { x: 240, y: 260 }, right)).toBe(false)
+  })
+
+  it("is the same to the left, where the right has no room", () => {
+    const left = { left: -284, right: 4, top: 290, bottom: 600 }
+    expect(onTheWay(from, { x: 100, y: 400 }, left)).toBe(true)
+    expect(onTheWay(from, { x: 220, y: 320 }, left)).toBe(false)
+  })
+})
 
 describe("itemsFor", () => {
   it("offers a song everything, in one order", () => {
