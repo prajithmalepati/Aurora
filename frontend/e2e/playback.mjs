@@ -643,6 +643,10 @@ async function firstSong({ page }) {
     for (let i = 0; i < 80 && !(await heard()); i++) await sleep(100)
     check("first song: it is in the history, and not in the library", (await heard())?.guest === true && (await apiCall("GET", "/songs?search=Paper%20Lanterns%20Tide")).meta.total === 0)
     await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await playQueue(page, [await heard()])
+    for (let i = 0; i < 100 && !((await readState(page)).seek > 0.3); i++) await sleep(100)
+    check("first song: from the history it plays again", (await title()) === "Paper Lanterns Tide" && (await readState(page)).seek > 0.3, JSON.stringify(await readState(page)).slice(0, 200))
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
 
     // the same with a playlist from elsewhere
     const name = `First list ${Date.now()}`
@@ -4796,6 +4800,14 @@ async function youTube({ page }) {
     await main.getByText("Search YouTube for a song or an artist.").waitFor()
     check("youtube: yt-dlp is not started before something is searched for", youtube.asked().length === 0, youtube.asked().join())
     await shot(page, "03-empty")
+    await main.getByRole("button", { name: "Find some" }).click()
+    await main.getByText("Play a few songs first").waitFor()
+    const song = { external_id: youtube.id(1), title: "Paper Lanterns Tide", artist: "Mira Vale", duration: 30 }
+    await apiCall("POST", "/addons/aurora.youtube/heard", { song, started_at: Math.floor(Date.now() / 1000) - 600, listened_ms: 30_000 })
+    await main.getByRole("button", { name: "Find some" }).click()
+    await main.getByRole("heading", { name: /^Because you play / }).first().waitFor({ timeout: 20_000 })
+    check("youtube: on a press it finds songs like those played most", (await main.locator("[data-at]").count()) > 0 && (await main.getByRole("button", { name: "Others" }).count()) === 1)
+    await shot(page, "03b-new-to-you")
     await type("tide")
     await row("Night Bus Home").waitFor()
     const found = await main.locator("[data-at] p:first-child").allInnerTexts()

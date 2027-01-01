@@ -435,6 +435,10 @@ async fn a_song_that_is_only_heard_is_in_the_history_and_in_no_list_until_it_is_
     let history = get(&f.app, "/api/history").await.json();
     let plays: Vec<_> = history["data"].as_array().unwrap().iter().map(|play| (&play["listened_ms"], &play["song"]["title"], &play["song"]["guest"])).collect();
     assert_eq!(plays, [(&json!(5_000), &json!("Paper Boats"), &json!(true)), (&json!(190_000), &json!("Paper Boats"), &json!(true))]);
+    // it plays from there by what its source calls it
+    assert_eq!(history["data"][0]["song"]["external_id"], ONE);
+    let id = &history["data"][0]["song"]["id"];
+    assert_eq!(post(&f, "/api/songs/by-ids", json!({"ids": [id]})).await.json()["data"][0]["external_id"], ONE);
     for list in ["/api/songs", "/api/songs?search=paper", "/api/albums"] {
         assert_eq!(get(&f.app, list).await.json()["data"], json!([]), "{list}");
     }
