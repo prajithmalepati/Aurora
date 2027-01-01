@@ -1,6 +1,6 @@
 // pictures.mjs <songs> <out> <apk> <handout apk>: a fresh install with a library of covers, every page as a phone shows
 // it, upright and on its side; then whether the app that is handed out starts.
-import { APP, adb, allowUntil, click, connect, into, key, log, page, sh, shot, sleep, socket, until } from "./lib.mjs"
+import { APP, adb, allowUntil, bright, click, connect, into, key, log, page, sh, shot, sleep, socket, until } from "./lib.mjs"
 
 const [songsDir, dir, apk, handout] = process.argv.slice(2)
 into(dir)
@@ -83,6 +83,8 @@ async function setUp() {
   await sleep(12)
   log("first start", q(await clear()))
   await picture("01-first-start")
+  const ground = bright(0.87, 0.95)
+  check(`covers lie on the ground (brightness ${ground}; 6 without them)`, ground > 14)
   await tap(".first-folder", "", 3)
   if (await allowUntil(`return !!document.querySelector('[aria-label="Folders with music"] input:checked')`)) await tap("[role=dialog] button[type=submit]")
   await until("the songs", `const r = await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } }); return (await r.json()).data?.length >= 22`, 90)
