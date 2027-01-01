@@ -1239,6 +1239,16 @@ mod tests {
     }
 
     #[test]
+    fn a_library_of_the_version_before_this_one_is_copied_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v10_file(tmp.path());
+        run_migrations_to(&Connection::open(&db_path).unwrap(), CURRENT_VERSION - 1).unwrap();
+        drop(crate::db::open_and_migrate(&db_path).unwrap());
+        let copy = tmp.path().join(format!("aurora.db.pre-v{CURRENT_VERSION}.bak"));
+        assert_eq!(user_version(&Connection::open(copy).unwrap()), CURRENT_VERSION - 1);
+    }
+
+    #[test]
     fn libraries_of_8_and_9_get_the_marks_once_with_one_backup_and_every_row() {
         for (make, from, bak) in [
             (v8_file as fn(&std::path::Path) -> std::path::PathBuf, 8, "aurora.db.pre-v9.bak"),
