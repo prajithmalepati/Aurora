@@ -472,6 +472,9 @@ const MIGRATIONS: &[Migration] = &[
              WHERE CASE WHEN json_valid(artists) THEN json_array_length(artists) ELSE 0 END > 1 \
              AND (source NOT LIKE 'server:%' AND file_path IS NOT NULL \
                   OR source IN (SELECT 'server:' || id FROM servers WHERE kind = 'webdav'))",
+            "UPDATE songs SET album_artist = aurora_credit(album_artist) \
+             WHERE aurora_credit(album_artist) <> album_artist AND source NOT LIKE 'server:%' \
+             AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.album_artist') END IS NULL",
             // what a person typed stays; what the file says beside it is read again
             "UPDATE songs SET metadata_version = MIN(metadata_version, 1) \
              WHERE CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.artist') END IS NOT NULL \

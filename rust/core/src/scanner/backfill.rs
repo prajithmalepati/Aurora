@@ -343,10 +343,17 @@ mod tests {
             )
             .unwrap();
         }
+        conn.execute_batch(
+            r#"UPDATE songs SET album_artist = CASE id WHEN 1 THEN 'AC/DC' WHEN 2 THEN 'Simon & Garfunkel' WHEN 3 THEN 'Ava/Ben' END;
+               UPDATE songs SET album_artist = 'Ava/Ben', user_edits = '{"artist":"Ava","album_artist":"Ava"}' WHERE id = 4;"#,
+        )
+        .unwrap();
         conn.pragma_update(None, "user_version", 16).unwrap();
         drop(conn);
 
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        let albums_by = "SELECT group_concat(album_artist, ' | ') FROM songs";
+        assert_eq!(conn.query_row(albums_by, [], |r| r.get::<_, String>(0)).unwrap(), "AC/DC | Simon & Garfunkel | Ava, Ben | Ava/Ben");
         let named = || -> Vec<String> {
             let mut stmt = conn.prepare("SELECT artist || IFNULL(json_extract(user_edits, '$.artist'), '') FROM songs ORDER BY id").unwrap();
             stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()

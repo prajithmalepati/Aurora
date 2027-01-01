@@ -98,10 +98,11 @@ export function fold(text: string): string {
 const LENGTHS: Record<string, string> = { short: "Under 3 min", mid: "3 to 5 min", long: "Over 5 min" }
 const lengthOf = (seconds: number) => (seconds < 180 ? "short" : seconds <= 300 ? "mid" : "long")
 const eraOf = (year: number | null) => (year ? `${Math.floor(year / 10) * 10}s` : "unknown")
+/** "Rock/Hard Rock/Metal" are three, "Singer/Songwriter" is one. */
 const genresOf = (genre: string | null) =>
   genre
     ? // eslint-disable-next-line no-control-regex -- tag files separate several genres with NUL
-      genre.split(/[;\u0000]/).map((g) => g.trim()).filter(Boolean)
+      genre.split(/[;\u0000]|(?<!\bsinger\s*)\/|\/(?!\s*songwriter)/i).map((g) => g.trim()).filter(Boolean)
     : []
 
 const lower = (text: string | null) => (text ?? "").toLowerCase()

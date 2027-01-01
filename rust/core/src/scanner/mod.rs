@@ -123,9 +123,7 @@ fn tag_fields_from_tag(tag: Option<&lofty::tag::Tag>) -> TagFields {
             t.get_string(ItemKey::DiscNumber)
                 .and_then(|v| v.split('/').next()?.trim().parse().ok())
         }),
-        album_artist: t
-            .get_string(ItemKey::AlbumArtist)
-            .and_then(non_empty),
+        album_artist: t.get_string(ItemKey::AlbumArtist).map(credit).filter(|who| !who.each.is_empty()).map(|who| who.shown),
         isrc: t.get_strings(ItemKey::Isrc).find_map(recording::isrc),
         mbid: t.get_strings(ItemKey::MusicBrainzRecordingId).find_map(recording::mbid),
     }
