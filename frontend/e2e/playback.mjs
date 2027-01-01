@@ -180,6 +180,8 @@ async function queueRestorePlace({ page, lib }) {
   const { id } = lib.get("len_300s.flac")
   await page.evaluate((id) => {
     window.__auroraTest.player.getState().stop()
+    // the place in the song is kept beside the queue, and counts more than the one in it
+    localStorage.removeItem("aurora-queue-place-v1")
     localStorage.setItem("aurora-queue-v1", JSON.stringify({
       queueIds: [id], originalQueueIds: [], currentSongId: id, currentIndex: 0,
       seek: 120, repeatMode: "none", shuffle: false, queuePlaylistId: null,
