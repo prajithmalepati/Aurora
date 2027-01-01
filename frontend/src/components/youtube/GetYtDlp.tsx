@@ -2,6 +2,7 @@
 import { useState } from "react"
 import { Check } from "lucide-react"
 import { YtDlpFile } from "@/components/settings/YtDlpFile"
+import { OutLink } from "@/components/ui/OutLink"
 import { useAddonStore } from "@/stores/addonStore"
 import type { Addon } from "@/types"
 import { YtDlpSteps } from "./YtDlpSteps"
@@ -12,7 +13,7 @@ export function GetYtDlp({ source }: { source: Addon }) {
   if (source.file) return <YtDlpFile source={source} version={source.file.version} />
   const onlyDeno = source.ready && source.deno === false
   if (source.ready && !onlyDeno) return <p role="status" className="get-here"><Check size={16} strokeWidth={2.2} aria-hidden="true" /> yt-dlp is installed.</p>
-  const why = <p className="get-why">YouTube’s songs load more reliably with <a href="https://deno.com" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Deno</a>, a free program yt-dlp works with. It is not on this computer yet.</p>
+  const why = <p className="get-why">YouTube’s songs load more reliably with <OutLink to="deno">Deno</OutLink>, a free program yt-dlp works with. It is not on this computer yet.</p>
   if (!source.can_install) return onlyDeno ? why : <YtDlpSteps />
   const name = onlyDeno ? "Deno" : "yt-dlp"
   const install = async () => {

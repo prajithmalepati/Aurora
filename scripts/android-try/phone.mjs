@@ -197,6 +197,14 @@ async function youTube() {
   await page(`document.querySelector("[data-yt-dlp-file]")?.closest(".set-row, section, div").scrollIntoView({ block: "center" }); return true`)
   check("it is off, and wants a file", await page(`return document.querySelector('[role=switch][aria-label="Play from YouTube"]')?.disabled === true`))
   await picture("60-youtube-file")
+  // without a network: the browser is to open, not to fetch the real one
+  sh("svc wifi disable; svc data disable")
+  await tap("a", "Download yt-dlp", 4)
+  const inFront = /(?:top|m)ResumedActivity[^\n]* ([\w.]+)\//.exec(sh("dumpsys activity activities"))?.[1]
+  check(`the download goes to the browser (${inFront})`, !!inFront && inFront !== APP)
+  if (inFront && inFront !== APP) sh(`am force-stop ${inFront}`)
+  sh(`svc wifi enable; svc data enable; am start -W -n ${APP}/.MainActivity`)
+  await sleep(2)
   await tap("button", "Choose the yt-dlp file", 5)
   const began = Date.now()
   await takeFile("yt-dlp")

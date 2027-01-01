@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { X } from "lucide-react"
+import { OutLink } from "@/components/ui/OutLink"
 import { scrobbleApi } from "@/lib/scrobbleApi"
 import { useAddonStore } from "@/stores/addonStore"
 import type { Addon } from "@/types"
@@ -54,7 +55,7 @@ function useScrobbling() {
 /** YouTube plays through a program that only the listener can install, or choose as a file on a phone. */
 function youTube(source: Addon, toggle: (id: string, on: boolean) => Promise<void>): DrawnSetting {
   const { id, enabled, ready, file, deno } = source
-  const about = <a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">yt-dlp</a>
+  const about = <OutLink to="ytDlp">yt-dlp</OutLink>
   return {
     id: "youtube", group: "connections", section: "YouTube", name: "Play from YouTube", words: "yt-dlp video online source streaming search",
     below: file || !ready || deno === false ? <GetYtDlp source={source} /> : undefined,

@@ -15,7 +15,10 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://github.com/prajithmalepati/Aurora" },
-        { "url": "https://github.com/prajithmalepati/Aurora/*" }
+        { "url": "https://github.com/prajithmalepati/Aurora/*" },
+        { "url": "https://github.com/yt-dlp/yt-dlp" },
+        { "url": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp" },
+        { "url": "https://deno.com/" }
       ]
     }
   ]

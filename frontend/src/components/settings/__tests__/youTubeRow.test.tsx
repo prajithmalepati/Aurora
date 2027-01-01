@@ -94,7 +94,8 @@ it("is not there where the server has no such source, as in a phone app without 
 it("takes yt-dlp as a file where it cannot be installed, and is on after the first one", async () => {
   api.patch.mockResolvedValue({}).mockClear()
   const page = await open([{ ...youtube, file: { version: null } }])
-  expect(page.text()).toContain("Download the one called “yt-dlp”, without an ending")
+  const newest = page.all((props) => String(props.href).endsWith("/releases/latest/download/yt-dlp"))
+  expect(newest).toHaveLength(1)
   expect(page.button("Play from YouTube")).toMatchObject({ disabled: true })
   const choose = async (name: string) => {
     const [input] = page.all((props) => props["data-yt-dlp-file"] === true) as { onChange: (e: unknown) => void }[]
