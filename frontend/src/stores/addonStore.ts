@@ -129,8 +129,8 @@ export const useAddonStore = create<AddonState>((set, get) => ({
   install: async ({ id }) => {
     set({ installing: true })
     try {
-      await api.post(`/addons/${encodeURIComponent(id)}/install`, {})
-      set((s) => ({ addons: s.addons.map((a) => (a.id === id ? { ...a, ready: true } : a)) }))
+      const { data } = await api.post<ApiResponse<{ deno: boolean | null }>>(`/addons/${encodeURIComponent(id)}/install`, {})
+      set((s) => ({ addons: s.addons.map((a) => (a.id === id ? { ...a, ready: true, deno: data.deno } : a)) }))
       return null
     } catch (e: unknown) {
       return e instanceof Error ? e.message : "It could not be installed"

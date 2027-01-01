@@ -46,6 +46,15 @@ impl Origin {
             Self::HandedOver(python) => python.program(),
         }
     }
+
+    /// Whether Deno is here as well; a given yt-dlp has it beside it.
+    fn has_deno(&self) -> bool {
+        match self {
+            Self::Given(given) => is_program(&given.with_file_name(DENO)),
+            Self::Installed => found(DENO).is_some(),
+            Self::HandedOver(_) => false,
+        }
+    }
 }
 
 pub(super) struct YtDlp {
@@ -79,6 +88,11 @@ impl YtDlp {
         self.from.program()
     }
 
+    /// `None` where it could not be used.
+    pub(super) fn has_deno(&self) -> Option<bool> {
+        self.handed_over().is_none().then(|| self.from.has_deno())
+    }
+
     pub(super) fn can_install(&self) -> bool {
         self.winget.as_ref().is_some_and(|winget| winget.program().is_some())
     }
@@ -90,7 +104,7 @@ impl YtDlp {
     pub(super) async fn install(&self) -> Result<(), Refusal> {
         let Some(winget) = &self.winget else { return Err(no(StatusCode::NOT_IMPLEMENTED, "Aurora cannot have it installed here.")) };
         let from = self.from.clone();
-        winget.install(move || from.program().is_some(), found(DENO).is_some()).await
+        winget.install(move || (from.program().is_some(), from.has_deno())).await
     }
 
     pub(super) fn handed_over(&self) -> Option<&Arc<Python>> {

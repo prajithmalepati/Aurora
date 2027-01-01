@@ -132,19 +132,32 @@ fn installed(f: &Fixture) -> Vec<String> {
 async fn windows_installs_yt_dlp_once_and_only_when_it_is_asked_to() {
     let f = to_install().await;
     let row = &get(&f.app, "/api/addons").await.json()["data"][0];
-    assert_eq!((&row["ready"], &row["can_install"]), (&json!(false), &json!(true)));
+    assert_eq!((&row["ready"], &row["can_install"], &row["deno"]), (&json!(false), &json!(true), &json!(false)));
     is(&search(&f, "boats").await, 501, "yt-dlp was not found on this computer.");
     assert!(installed(&f).is_empty());
 
     let press = || post(&f, "/api/addons/aurora.youtube/install", Value::Null);
     let (one, other) = tokio::join!(press(), press());
     assert_eq!((one.status, other.status), (StatusCode::OK, StatusCode::OK));
-    let done: Vec<_> = installed(&f).into_iter().filter(|line| !line.contains("DenoLand.Deno")).collect();
-    assert_eq!(done, [
-        "install --id yt-dlp.yt-dlp --exact --source winget --silent --disable-interactivity \
-         --accept-package-agreements --accept-source-agreements --skip-dependencies"
-    ]);
+    let how = "--exact --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements --skip-dependencies";
+    assert_eq!(installed(&f), ["DenoLand.Deno", "yt-dlp.yt-dlp"].map(|id| format!("install --id {id} {how}")));
     assert_eq!(search(&f, "boats").await.json()["data"]["tracks"][0]["title"], "Paper Boats");
+}
+
+#[tokio::test]
+async fn whoever_has_yt_dlp_already_gets_only_deno() {
+    let f = to_install().await;
+    let exe = std::env::consts::EXE_SUFFIX;
+    std::fs::copy(f.dir.path().join(format!("winget{exe}")), f.dir.path().join(format!("stand_in_yt_dlp{exe}"))).unwrap();
+    let row = async || get(&f.app, "/api/addons").await.json()["data"][0].clone();
+    assert_eq!((&row().await["ready"], &row().await["deno"]), (&json!(true), &json!(false)));
+    let press = || post(&f, "/api/addons/aurora.youtube/install", Value::Null);
+    f.mode("refused");
+    is(&press().await, 502, "Windows could not install it. Is this computer online?");
+    f.mode("");
+    assert_eq!(press().await.json()["data"], json!({"deno": true}));
+    assert_eq!(row().await["deno"], true);
+    assert!(installed(&f).iter().all(|line| line.contains("DenoLand.Deno")), "{:?}", installed(&f));
 }
 
 #[tokio::test]
@@ -152,7 +165,7 @@ async fn an_install_that_fails_says_so_and_can_be_tried_again() {
     let f = to_install().await;
     f.mode("refused");
     let press = || post(&f, "/api/addons/aurora.youtube/install", Value::Null);
-    is(&press().await, 502, "Windows could not install yt-dlp. Is this computer online?");
+    is(&press().await, 502, "Windows could not install it. Is this computer online?");
     f.mode("");
     assert_eq!(press().await.status, StatusCode::OK);
 
@@ -616,9 +629,9 @@ async fn it_gives_up_where_nothing_answers_and_marks_no_song_as_missing() {
 async fn a_song_that_is_asked_for_now_does_not_wait_for_the_search_of_all() {
     let (f, list, songs) = with_a_list().await;
     Mock::given(path(format!("/file/{ONE}"))).respond_with(sound()).mount(&f.files).await;
-    f.mode("slow");
+    f.mode("slower");
     find_all(&f, list).await;
-    // the same song is being searched for, which takes a second
+    // the same song is being searched for, which takes longer than all of this
     while searches(&f).is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
