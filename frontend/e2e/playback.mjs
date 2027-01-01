@@ -4535,11 +4535,14 @@ async function phoneTouch({ lib }) {
     await searchTab.tap()
     await page.locator(".view-search input").waitFor()
     await page.setViewportSize({ width: 914, height: 150 })
-    const topmost = await page.locator(".view-search input").evaluate((field) => {
+    const onTop = () => page.locator(".view-search input").evaluate((field) => {
       const { x, y, width, height } = field.getBoundingClientRect()
       const hit = document.elementFromPoint(x + width / 2, y + height - 2)
       return hit === field ? "the field" : hit?.className
     })
+    let topmost = await onTop()
+    // the layout follows the new size a moment later
+    for (let i = 0; i < 10 && topmost !== "the field"; i++) topmost = await sleep(100).then(onTop)
     check("phone: on its side, the opening keyboard brings nothing over the search field", topmost === "the field", String(topmost))
   } finally {
     await browser.close()
