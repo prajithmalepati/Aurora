@@ -43,6 +43,12 @@ Your library is a wall of covers. Finish the sentence, and the wall moves until 
 
 Rather type? There is a [query language](docs/guide.md#queries) behind it that also knows how often and how recently you played something.
 
+## On your phone too
+
+Aurora for Android has the same northern lights. Choose your music folder, connect your server, or type a song, which plays through yt-dlp.
+
+<p align="center"><img src="docs/images/phone.webp" width="900" alt="Aurora on a phone: the first start asks what you want to hear, a song plays under northern lights in the blue of its cover, and Mix shows a wall of covers."></p>
+
 ## Also in there
 
 <table>
