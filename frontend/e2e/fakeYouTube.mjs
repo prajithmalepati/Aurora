@@ -1,7 +1,7 @@
 // A small YouTube: the songs a stand-in for yt-dlp knows (rust/server/examples/stand_in_yt_dlp.rs) with their covers and
 // sound. AURORA_E2E_YTDLP is the folder the stand-in lies in; what it knows and how it behaves are files beside it.
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -82,11 +82,14 @@ export async function fakeYouTube(port) {
     gone: tell,
     /** What yt-dlp was asked for, one after the other. */
     asked: () => readFileSync(join(folder, "asked"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line).args.at(-1)),
+    /** Takes it away; {@link end} or the stand-in for winget brings it back. */
+    remove: () => rmSync(program),
     installed: (yes) => (yes ? renameSync(join(folder, "away"), program) : renameSync(program, join(folder, "away"))),
     id,
     end: async () => {
       await new Promise((done) => { server.close(done); server.closeAllConnections() })
       if (existsSync(join(folder, "away"))) renameSync(join(folder, "away"), program)
+      if (!existsSync(program)) copyFileSync(process.env.AURORA_WINGET, program)
       rmSync(files, { recursive: true, force: true })
     },
   }

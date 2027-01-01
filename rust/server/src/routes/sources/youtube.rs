@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use chrono::Utc;
 use serde_json::{Value, json};
 
-use super::super::addons::AddonState;
+use super::super::addons::{AddonState, is_open};
 use super::python::Python;
 use super::yt_dlp::{Origin, YtDlp, no, out_of_date};
 use super::{Answer, Call, Refusal, Source, When};
@@ -23,6 +23,11 @@ const MOST_FOUND: u32 = 20;
 const LONGEST_SEARCH: usize = 200;
 /// An address is not begun with when it ends this soon.
 const LEAST_LEFT: i64 = 60;
+/// Some addresses are opened a few seconds after they are given: until then the host refuses them, which is looked at
+/// this often, and for this long at most.
+const LOOK_EVERY: Duration = Duration::from_millis(400);
+const LONGEST_WAIT: i64 = 15;
+const OPENS_LATE: i64 = 3;
 /// Whoever asks again right after a refusal, as a player does, gets the same one.
 const REFUSED_FOR: Duration = Duration::from_secs(5);
 /// What was not there is not searched for again so soon.
@@ -79,7 +84,11 @@ impl Default for YouTube {
         let files = given.is_some().then(|| std::env::var("AURORA_YTDLP_FILES").ok()).flatten();
         match super::python_here() {
             Some(starter) if given.is_none() => Self::handed_over(starter, aurora_core::paths::DB_PATH.with_file_name("python")),
-            _ => Self::with(given, files, None),
+            _ => {
+                let winget = given.is_some().then(|| std::env::var_os("AURORA_WINGET")).flatten();
+                let it = Self::with(given, files, None);
+                if let Some(winget) = winget { it.installed_by(winget.into()) } else { it }
+            }
         }
     }
 }
@@ -97,6 +106,13 @@ impl YouTube {
 
     fn of(program: YtDlp, files: Option<String>) -> Self {
         Self { program, files, known: OnePerQuestion::default(), found: OnePerQuestion::default() }
+    }
+
+    /// With this program in place of winget.
+    #[must_use]
+    pub fn installed_by(mut self, winget: PathBuf) -> Self {
+        self.program.installed_by(winget);
+        self
     }
 
     /// With another pause between the searches of [`When::Sometime`].
@@ -140,7 +156,7 @@ impl YouTube {
     }
 
     /// The address of a song's sound, asked for once however many wait for it. `ended`: one that does not work any more.
-    async fn address(&self, id: &str, opus: bool, ended: Option<&str>, when: When) -> Result<Address, Refusal> {
+    async fn address(&self, id: &str, opus: bool, ended: Option<&str>, when: When, addons: &AddonState) -> Result<Address, Refusal> {
         let place = self.known.place(&format!("{id} {opus}"));
         let mut known = place.lock().await;
         match &*known {
@@ -150,7 +166,7 @@ impl YouTube {
         }
         // it goes on with the same file: what was AAC before stays so
         let was_other = matches!(&*known, Some(Known::At(at)) if ended == Some(at.url.as_str()) && at.format != "webm");
-        let answer = self.ask_address(id, opus && !was_other, when).await;
+        let answer = self.ask_address(id, opus && !was_other, when, addons).await;
         *known = Some(match &answer {
             Ok(at) => Known::At(at.clone()),
             Err(refusal) => Known::Refused(refusal.clone(), Instant::now()),
@@ -158,16 +174,22 @@ impl YouTube {
         answer
     }
 
-    async fn ask_address(&self, id: &str, opus: bool, when: When) -> Result<Address, Refusal> {
+    async fn ask_address(&self, id: &str, opus: bool, when: When, addons: &AddonState) -> Result<Address, Refusal> {
         // at the same size Opus keeps the highs that AAC leaves out
         let formats = if opus { "bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio" } else { "bestaudio[ext=m4a]/bestaudio" };
-        let options = ["-f", formats, "--print", "%(.{url,ext,live_status})j"];
+        let options = ["-f", formats, "--print", "%(.{url,ext,live_status,available_at})j"];
         let answer = self.program.ask(&options, &format!("https://www.youtube.com/watch?v={id}"), when).await?;
         let answer: Value = serde_json::from_slice(&answer).map_err(|_| out_of_date())?;
         if answer["live_status"] == "is_live" {
             return Err(no(StatusCode::NOT_FOUND, "This is a live stream, not a song."));
         }
         let url = answer["url"].as_str().ok_or_else(out_of_date)?.to_string();
+        // it can be open well before the time yt-dlp names, or a little after it
+        let opens = answer["available_at"].as_i64().unwrap_or(0) + OPENS_LATE;
+        let longest = Utc::now().timestamp() + LONGEST_WAIT;
+        while Utc::now().timestamp() <= opens.min(longest) && !is_open(addons, self.files(), &url).await {
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
         let ends = url::Url::parse(&url)
             .ok()
             .and_then(|url| url.query_pairs().find(|(name, _)| name == "expire").and_then(|(_, at)| at.parse().ok()))
@@ -201,11 +223,19 @@ impl Source for YouTube {
         Box::pin(self.program.take(file))
     }
 
+    fn can_install(&self) -> bool {
+        self.program.can_install()
+    }
+
+    fn install(&self) -> Answer<'_, ()> {
+        Box::pin(self.program.install())
+    }
+
     fn refused(&self) -> Refusal {
         out_of_date()
     }
 
-    fn answer<'a>(&'a self, call: Call<'a>, _: &'a AddonState) -> Answer<'a> {
+    fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a> {
         Box::pin(async move {
             match call {
                 Call::Search { q, .. } if q.trim().is_empty() => Ok(json!({"tracks": []})),
@@ -216,7 +246,7 @@ impl Source for YouTube {
                 Call::Stream { id, .. } if !self.has_song(id) => Err(no(StatusCode::BAD_REQUEST, "Invalid external id")),
                 Call::Stream { id, ended, ahead, opus } => {
                     let when = if ahead { When::Ahead } else { When::Now };
-                    let at = self.address(id, opus, ended, when).await?;
+                    let at = self.address(id, opus, ended, when, addons).await?;
                     Ok(json!({"url": at.url, "format": at.format, "expiresAt": at.ends}))
                 }
                 Call::Lyrics { .. } => Ok(json!({"lyrics": ""})),

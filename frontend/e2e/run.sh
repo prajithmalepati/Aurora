@@ -38,9 +38,12 @@ export AURORA_LRCLIB_URL=http://127.0.0.1:8012
 stand_in=stand_in_yt_dlp
 [[ $server != *.exe ]] || stand_in+=.exe
 export AURORA_E2E_YTDLP=$work/yt-dlp AURORA_YTDLP=$work/yt-dlp/$stand_in AURORA_YTDLP_FILES=http://127.0.0.1:8013
+# the same stand-in takes the place of winget, and installs itself
+export AURORA_WINGET=$work/yt-dlp/winget${stand_in#stand_in_yt_dlp}
 mkdir -p "$AURORA_E2E_YTDLP"
 cp "$(dirname "$server")/examples/$stand_in" "$AURORA_YTDLP" ||
   { echo "cargo build -p aurora_server --examples makes the stand-in for yt-dlp" >&2; exit 1; }
+cp "$AURORA_YTDLP" "$AURORA_WINGET"
 export AURORA_E2E_SERVER=$server
 export AURORA_E2E_API=http://127.0.0.1:8011 AURORA_E2E_APP=http://localhost:5181 AURORA_E2E_AUDIO=$work/audio
 # whoever already answers on these ports would be tested, and written to, in their place

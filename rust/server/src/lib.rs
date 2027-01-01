@@ -455,6 +455,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::put(routes::addons::keep_addon_key).delete(routes::addons::forget_addon_key),
         )
         .route(
+            "/api/addons/{addon_id}/install",
+            axum::routing::post(routes::addons::install_program),
+        )
+        .route(
             "/api/addons/{addon_id}/file",
             axum::routing::put(routes::addons::take_file).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
         )

@@ -14,7 +14,8 @@ export const DAYS = 7
  * outside the registry is named with its origin, as this script prints it.
  */
 export const EXCEPTIONS = {
-  "crate:zbus_macros@5.19.2": "zbus 5.19.2 needs it, the fix of RUSTSEC-2026-0740",
+  "crate:zbus@5.19.3": "the fix of RUSTSEC-2026-0752",
+  "crate:zbus_macros@5.19.3": "zbus 5.19.3 needs it, the fix of RUSTSEC-2026-0752",
   "crate:zvariant@5.15.2": "zbus 5.19.2 needs it, the fix of RUSTSEC-2026-0740",
   "crate:zvariant_utils@4.2.1": "zbus 5.19.2 needs it, the fix of RUSTSEC-2026-0740",
 }

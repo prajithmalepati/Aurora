@@ -45,6 +45,10 @@ interface AddonState {
   setKey: (addonId: string, key: AddonKey | null) => Promise<string | null>
   /** The program a source needs, as a file; the first one also switches it on. Resolves to what went wrong. */
   giveFile: (source: Addon, file: Blob) => Promise<string | null>
+  /** The system is at work on the program a source needs. */
+  installing: boolean
+  /** Has the system install that program. Resolves to what went wrong. */
+  install: (source: Addon) => Promise<string | null>
   toggleAddon: (addonId: string, enabled: boolean) => Promise<void>
   removeAddon: (addonId: string) => Promise<void>
 
@@ -65,6 +69,7 @@ let run = 0
 export const useAddonStore = create<AddonState>((set, get) => ({
   addons: [],
   reading: true,
+  installing: false,
   searchResults: {},
 
   // ── Fetch installed addons ──────────────────────────────────────────
@@ -118,6 +123,19 @@ export const useAddonStore = create<AddonState>((set, get) => ({
       return null
     } catch (e: unknown) {
       return e instanceof Error ? e.message : "The file could not be read"
+    }
+  },
+
+  install: async ({ id }) => {
+    set({ installing: true })
+    try {
+      await api.post(`/addons/${encodeURIComponent(id)}/install`, {})
+      set((s) => ({ addons: s.addons.map((a) => (a.id === id ? { ...a, ready: true } : a)) }))
+      return null
+    } catch (e: unknown) {
+      return e instanceof Error ? e.message : "It could not be installed"
+    } finally {
+      set({ installing: false })
     }
   },
 

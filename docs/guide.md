@@ -167,7 +167,7 @@ Aurora does one of these at a time; a second call is answered with 409 until the
 
 ## YouTube
 
-Aurora can search and play from YouTube through [yt-dlp](https://github.com/yt-dlp/yt-dlp), if you have installed that program yourself. Aurora does not contain it, install it or update it. Switch it on under **Settings, Connections, Play from YouTube**; **YouTube** is then in the side bar.
+Aurora can search and play from YouTube through [yt-dlp](https://github.com/yt-dlp/yt-dlp), a program of its own. Aurora does not contain it, download it or update it. On Windows, press **Install yt-dlp**: Windows' own installer, winget, then gets it from its makers, together with Deno, about 70 MB. Elsewhere Aurora shows the line to type. Type a song at the first start, or switch it on under **Settings, Connections, Play from YouTube**; **YouTube** is then in the side bar.
 
 **On Android** no program can be installed for that, so you give Aurora the file: download the one called “yt-dlp”, without an ending, from [its releases](https://github.com/yt-dlp/yt-dlp/releases/latest), then press **Choose the yt-dlp file** in the same place. The app has a Python of its own to run it. When songs stop playing, choose a newer file. An app that was built without Python does not offer YouTube.
 
@@ -179,9 +179,9 @@ This uses a program of your own. YouTube's terms and the law of your country are
 - **Look all up**, above a playlist with songs that were not looked up yet, looks for all of them, one after the other with a short pause. It goes on while you do something else, for as long as Aurora is open; what you play goes first. **Stop** ends it, and pressing the button again goes on with those that are left, then asks once more for those that were not found. When YouTube refuses more searches, Aurora says so and waits an hour.
 - **Choose on YouTube…**, in the menu of such a song, is for a song that was not found, or found wrongly: search, press a song to hear it, then **Use this one**. No search changes your choice.
 - **Lyrics** of a song from YouTube are looked up like those of a file, if you have turned that on. Aurora asks with the names your playlist gives the song, or with the title of the video without "Official Video" and the like.
-- **Where Aurora looks for yt-dlp:** in the folders of your `PATH`, then where Scoop, WinGet, Chocolatey, Homebrew, pipx and uv put programs.
-- **Install Deno as well:** yt-dlp needs a [JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS) for YouTube, and without one some songs may not play. Take [Deno](https://deno.com): Aurora does not read yt-dlp's own settings, so another one switched on there has no effect.
-- **When YouTube refuses it:** YouTube changes often, and an older yt-dlp then stops working. Aurora says so; update yt-dlp the way you installed it, or choose a newer file on Android. It can also refuse for a while after many searches or songs; then only waiting helps.
+- **Where Aurora looks for yt-dlp:** in the folders of your `PATH`, then where Scoop, winget, Chocolatey, Homebrew, pipx and uv put programs.
+- **Install Deno as well** if you install yt-dlp by hand: it needs a [JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS) for YouTube, and without one some songs may not play. Take [Deno](https://deno.com): Aurora does not read yt-dlp's own settings, so another one switched on there has no effect.
+- **When YouTube refuses it:** YouTube changes often, and an older yt-dlp then stops working. Aurora says so; update yt-dlp the way you installed it (`winget upgrade yt-dlp.yt-dlp` after **Install yt-dlp**), or choose a newer file on Android. It can also refuse for a while after many searches or songs; then only waiting helps.
 - **What YouTube learns:** what you search for and the songs you play, as well as the address your connection comes from. It is asked only while you use the page, play its songs or let Aurora find those of a playlist, without an account and without cookies. If you have set a proxy, yt-dlp is told to use it.
 
 ## Add-ons

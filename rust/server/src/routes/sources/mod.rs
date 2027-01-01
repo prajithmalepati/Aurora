@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::addons::AddonState;
 
 mod python;
+mod winget;
 pub(crate) mod youtube;
 mod yt_dlp;
 
@@ -65,6 +66,13 @@ pub trait Source: Send + Sync {
     /// Such a file, in place of the one before.
     fn take(&self, _file: Vec<u8>) -> Answer<'_, ()> {
         Box::pin(async { Err((StatusCode::CONFLICT, "This source takes no file.".to_string())) })
+    }
+    /// Whether the system can install the program it needs, at the listener's word.
+    fn can_install(&self) -> bool {
+        false
+    }
+    fn install(&self) -> Answer<'_, ()> {
+        Box::pin(async { Err((StatusCode::CONFLICT, "This source installs nothing.".to_string())) })
     }
     /// What to say when an address it has just given does not work.
     fn refused(&self) -> Refusal;

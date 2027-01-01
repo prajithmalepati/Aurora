@@ -1,15 +1,17 @@
-/* The first start: the song page's covers, still empty sleeves. The one in the middle is where the music folder goes, by a
-   press or by dropping it. While the import runs the sleeves fill with the covers it finds; then it is Mix. */
+/* The first start: the song page's covers, still empty sleeves. Under the one in the middle a song is asked for; the music
+   folder goes to the one beside it, or anywhere by dropping it. While the import runs the sleeves fill with the covers it
+   finds; then it is Mix. Where Aurora has no YouTube, the folder has the middle to itself. */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react"
 import { FolderPlus } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
-import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsOverlay"
 import { onAndroid } from "@/lib/android"
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
+import { useAddonStore } from "@/stores/addonStore"
 import { useImportStore } from "@/stores/importStore"
-import { openSettings } from "@/stores/settingsPageStore"
+import { openSettings, type GroupId } from "@/stores/settingsPageStore"
 import { useSongStore } from "@/stores/songStore"
+import { FirstChoices } from "./FirstChoices"
 import { useSleeves } from "./useSleeves"
 import { forget, store, stored } from "@/lib/storage"
 
@@ -30,10 +32,10 @@ export function isWelcomeDismissed(): boolean {
   return stored(WELCOME_DISMISSED_KEY) === "1"
 }
 
-function openSources() {
+function toSettings(group: GroupId) {
   dismissWelcome()
   useImportStore.getState().welcome(false)
-  openSettings("connections")
+  openSettings(group)
 }
 
 const isTauri = "__TAURI_INTERNALS__" in window
@@ -46,7 +48,7 @@ function leave() {
   const { welcome, clear } = useImportStore.getState()
   welcome(false)
   clear()
-  // the songs are best seen as covers flying in
+  // the songs are best seen as covers flying in; whoever goes elsewhere says so after this
   useSongStore.getState().setView({ kind: "filter" })
 }
 
@@ -104,7 +106,8 @@ export function WelcomeOverlay() {
   const under = useRef<HTMLDivElement>(null)
   useTop(under, standOn)
   const [addSongOpen, setAddSongOpen] = useState(false)
-  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const source = useAddonStore((s) => s.addons.find((a) => a.built_in))
+  const unknown = useAddonStore((s) => s.reading) && !source
   const running = useImportStore((s) => s.running)
   const progress = useImportStore((s) => s.progress)
   const result = useImportStore((s) => s.result)
@@ -151,18 +154,22 @@ export function WelcomeOverlay() {
         </div>
         {waiting ? (
           <>
-            <button className="first-sleeve" onClick={() => void choose()}>
-              <span className="first-window">
-                <FolderPlus strokeWidth={1.4} aria-hidden="true" />
-              </span>
-              <b>Choose your music folder</b>
-              {!onAndroid && <span className="first-pc">or drop it here</span>}
-            </button>
+            {source ? (
+              <FirstChoices source={source} onFolder={() => void choose()} leave={leave} />
+            ) : !unknown && (
+              <button className="first-sleeve" onClick={() => void choose()}>
+                <span className="first-window">
+                  <FolderPlus strokeWidth={1.4} aria-hidden="true" />
+                </span>
+                <b>Choose your music folder</b>
+                {!onAndroid && <span className="first-pc">or drop it here</span>}
+              </button>
+            )}
             <div className="first-more">
-              {/* a phone gives no path to type or choose, and has no keys */}
+              <button onClick={() => toSettings("connections")}>Connect your server or cloud</button>
+              {!source && <button onClick={() => toSettings("folders")}>Bring your playlists</button>}
+              {/* a phone gives no path to type or choose */}
               {!onAndroid && <button onClick={() => setAddSongOpen(true)}>Add one song</button>}
-              {!onAndroid && <button className="first-pc" onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</button>}
-              <button onClick={openSources}>Add-ons and sources</button>
             </div>
           </>
         ) : (
@@ -192,7 +199,6 @@ export function WelcomeOverlay() {
       </div>
 
       <AddSongDialog open={addSongOpen} onOpenChange={setAddSongOpen} />
-      <KeyboardShortcutsOverlay open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </>
   )
 }

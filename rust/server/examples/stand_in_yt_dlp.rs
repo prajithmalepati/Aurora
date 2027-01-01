@@ -1,9 +1,12 @@
 //! In place of yt-dlp in tests: it goes nowhere, and answers from the files beside it.
 //!
 //! `songs.json`: the entries it knows, as yt-dlp lists them, each with the `url` of its sound, the one of its `opus` if it
-//! has that too and, if a label gave it, the `isrc` it is found by. `mode`, if it is there:
+//! has that too, in how many seconds it `opens_in` if not at once and, if a label gave it, the `isrc` it is found by. `mode`, if it is there:
 //! `offline`, `old`, `refused`, `long` for an answer without an end, `slow` for one that takes a second, or `stuck`, where a
 //! child of it writes into `alive` until it is ended. What it was asked is added to `asked`, a list a line.
+//!
+//! Under another name and asked to `install` something, it is winget: with yt-dlp it puts itself beside it under its own
+//! name, unless the mode is `refused`, and it adds what it was asked to `installed`.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -26,6 +29,19 @@ fn main() -> anyhow::Result<()> {
         for _ in 0..600 {
             std::fs::OpenOptions::new().create(true).append(true).open(here.join("alive"))?.write_all(b".")?;
             std::thread::sleep(Duration::from_millis(50));
+        }
+        return Ok(());
+    }
+    if args.first().is_some_and(|first| first == "install") {
+        let asked = format!("{}\n", args.join(" "));
+        std::fs::OpenOptions::new().create(true).append(true).open(here.join("installed"))?.write_all(asked.as_bytes())?;
+        // long enough to be seen
+        std::thread::sleep(Duration::from_millis(600));
+        if mode.trim() == "refused" {
+            std::process::exit(1);
+        }
+        if args.iter().any(|a| a == "yt-dlp.yt-dlp") {
+            std::fs::copy(&program, here.join(format!("stand_in_yt_dlp{}", std::env::consts::EXE_SUFFIX)))?;
         }
         return Ok(());
     }
@@ -70,7 +86,9 @@ fn main() -> anyhow::Result<()> {
         Some(song) => {
             let wants_opus = args.iter().any(|a| a.starts_with("bestaudio[acodec=opus]/"));
             let (url, ext) = if wants_opus && song["opus"].is_string() { (&song["opus"], "webm") } else { (&song["url"], "m4a") };
-            println!("{}", json!({"url": url, "ext": ext, "live_status": "not_live"}));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+            let opens = song["opens_in"].as_u64().map(|seconds| now + seconds);
+            println!("{}", json!({"url": url, "ext": ext, "live_status": "not_live", "available_at": opens}));
         }
         None => fail("[youtube] Video unavailable. This video has been removed by the uploader"),
     }

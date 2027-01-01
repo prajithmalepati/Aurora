@@ -465,6 +465,14 @@ pub(crate) async fn fetch_from(state: &AddonState, base: &str, file: &str) -> Op
     safe_get(&state.stream, owner.as_ref(), &format!("{base}{file}"), None, u64::MAX).await.ok()
 }
 
+/// Whether the host of a song gives anything at this address already. YouTube also has addresses that only ever give a
+/// little: those pass, as waiting would not help, and the player asks for another one. `files`: as [`super::sources::Source::files`].
+pub(super) async fn is_open(state: &AddonState, files: Option<&str>, url: &str) -> bool {
+    let owner = files.and_then(|files| Owner::new(files, false, None));
+    let answer = safe_get_ranged(&state.stream, owner.as_ref(), url, None, u64::MAX, Some("bytes=0-0"), None).await;
+    answer.is_ok_and(|answer| answer.status().is_success())
+}
+
 // ── Circuit Breaker ───────────────────────────────────────────────────
 
 /// Returns true if circuit is OPEN (request should be blocked).
@@ -704,6 +712,17 @@ pub async fn take_file(State(state): State<Arc<AppState>>, Path(addon_id): Path<
     };
     match source.take(file.into()).await {
         Ok(()) => envelope::ok(serde_json::json!({"version": source.handed_over().flatten()}), "ok").into_response(),
+        Err((status, words)) => detail(status, words),
+    }
+}
+
+/// POST /api/addons/{addon_id}/install — has the system install the program a source needs, and answers when it is there.
+pub async fn install_program(State(state): State<Arc<AppState>>, Path(addon_id): Path<String>) -> Response {
+    let Some(source) = state.addon_state.sources.of(&addon_id) else {
+        return envelope::not_found("Only a source of Aurora's own needs a program").into_response();
+    };
+    match source.install().await {
+        Ok(()) => envelope::ok(Value::Null, "ok").into_response(),
         Err((status, words)) => detail(status, words),
     }
 }
@@ -1028,11 +1047,12 @@ pub async fn list_addons(State(state): State<Arc<AppState>>) -> Response {
                 let (id, base_url) = (addon["id"].as_str().unwrap_or(""), addon["base_url"].as_str().unwrap_or(""));
                 let has_key = kept_key(&state, id, base_url).is_some();
                 let source = state.addon_state.sources.at(base_url);
-                let known = source.map(|source| (source.is_ready(), source.handed_over()));
+                let known = source.map(|source| (source.is_ready(), source.can_install(), source.handed_over()));
                 addon["has_key"] = has_key.into();
-                if let Some((ready, handed_over)) = known {
+                if let Some((ready, can_install, handed_over)) = known {
                     addon["built_in"] = true.into();
                     addon["ready"] = ready.into();
+                    addon["can_install"] = can_install.into();
                     if let Some(version) = handed_over {
                         addon["file"] = serde_json::json!({"version": version});
                     }
