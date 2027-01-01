@@ -3,6 +3,7 @@
    places of the paintings; then it is Mix. Where Aurora has no YouTube, the folder is asked for instead of a song. */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react"
 import { Cloud, ListMusic } from "lucide-react"
+import { Wordmark } from "@/components/ui/Wordmark"
 import { onAndroid } from "@/lib/android"
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
@@ -135,7 +136,7 @@ export function WelcomeOverlay() {
 
   return (
       <div className="first-start" data-over={over || undefined} onClick={(e) => e.target === e.currentTarget && turnTo(e.clientX, e.clientY)} {...handlers}>
-        <h1 className="first-name">Aurora</h1>
+        <h1 className="first-name"><Wordmark /></h1>
         <div className="first-under" ref={under}>
           {waiting && (error || result) && (
             <p className="first-note" role="alert">

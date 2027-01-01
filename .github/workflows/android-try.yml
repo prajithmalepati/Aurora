@@ -96,6 +96,7 @@ jobs:
           node ../scripts/android-python.mjs aarch64
           node ../scripts/android-python.mjs x86_64
           npx tauri android init --ci
+          npx tauri icon src-tauri/icons/source/icons.json
           # native libraries compressed in the APK: a smaller download, and unpacked once when installed
           printf '\nandroid { packaging { jniLibs { useLegacyPackaging = true } } }\n' >> src-tauri/gen/android/app/build.gradle.kts
           # the one to hand out

@@ -1,3 +1,4 @@
+<p align="center"><img src="frontend/src-tauri/icons/icon.png" width="96" height="96" alt=""></p>
 <h1 align="center">Aurora</h1>
 
 <p align="center">
