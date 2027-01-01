@@ -708,6 +708,17 @@ pub async fn take_file(State(state): State<Arc<AppState>>, Path(addon_id): Path<
     }
 }
 
+/// POST /api/addons/{addon_id}/install — has the system install the program a source needs, and answers when it is there.
+pub async fn install_program(State(state): State<Arc<AppState>>, Path(addon_id): Path<String>) -> Response {
+    let Some(source) = state.addon_state.sources.of(&addon_id) else {
+        return envelope::not_found("Only a source of Aurora's own needs a program").into_response();
+    };
+    match source.install().await {
+        Ok(()) => envelope::ok(Value::Null, "ok").into_response(),
+        Err((status, words)) => detail(status, words),
+    }
+}
+
 /// DELETE /api/addons/{addon_id}/key
 pub async fn forget_addon_key(State(state): State<Arc<AppState>>, Path(addon_id): Path<String>) -> Response {
     match change_key(&state, &addon_id, None) {
@@ -1028,11 +1039,12 @@ pub async fn list_addons(State(state): State<Arc<AppState>>) -> Response {
                 let (id, base_url) = (addon["id"].as_str().unwrap_or(""), addon["base_url"].as_str().unwrap_or(""));
                 let has_key = kept_key(&state, id, base_url).is_some();
                 let source = state.addon_state.sources.at(base_url);
-                let known = source.map(|source| (source.is_ready(), source.handed_over()));
+                let known = source.map(|source| (source.is_ready(), source.can_install(), source.handed_over()));
                 addon["has_key"] = has_key.into();
-                if let Some((ready, handed_over)) = known {
+                if let Some((ready, can_install, handed_over)) = known {
                     addon["built_in"] = true.into();
                     addon["ready"] = ready.into();
+                    addon["can_install"] = can_install.into();
                     if let Some(version) = handed_over {
                         addon["file"] = serde_json::json!({"version": version});
                     }

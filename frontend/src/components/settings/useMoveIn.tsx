@@ -1,8 +1,9 @@
 import { useRef, useState } from "react"
 import { onAndroid } from "@/lib/android"
-import { bringInFile, isFromSpotify, lookAtFiles, lookAtLink, type Found } from "@/lib/moveIn"
+import { bringInFile, isFromSpotify, lookAtFiles, type Found } from "@/lib/moveIn"
 import { toast } from "@/lib/toast"
 import { Action } from "./controls"
+import { LinkForm } from "./LinkForm"
 import { MoveInDialog } from "./MoveInDialog"
 import type { Setting } from "./setting"
 
@@ -13,24 +14,8 @@ export function useMoveIn(onDone?: () => void): { settings: Setting[]; dialogs: 
   const file = useRef<HTMLInputElement>(null)
   const download = useRef<HTMLInputElement>(null)
   const [linkOpen, setLinkOpen] = useState(false)
-  const [busy, setBusy] = useState<"link" | "spotify" | "file" | null>(null)
-  /** why the link did not work */
-  const [wrong, setWrong] = useState("")
+  const [busy, setBusy] = useState<"spotify" | "file" | null>(null)
   const [found, setFound] = useState<Found | null>(null)
-
-  const readLink = async (url: string) => {
-    if (busy || !url.trim()) return
-    setBusy("link")
-    setWrong("")
-    try {
-      setFound(await lookAtLink(url.trim()))
-      setLinkOpen(false)
-    } catch (e) {
-      setWrong(saying(e))
-    } finally {
-      setBusy(null)
-    }
-  }
 
   const readFiles = async (e: React.ChangeEvent<HTMLInputElement>, spotify: boolean) => {
     const files = [...(e.target.files ?? [])]
@@ -50,10 +35,7 @@ export function useMoveIn(onDone?: () => void): { settings: Setting[]; dialogs: 
     }
   }
 
-  const askLink = () => {
-    setWrong("")
-    setLinkOpen((open) => !open)
-  }
+  const askLink = () => setLinkOpen((open) => !open)
   const section = "Playlists from elsewhere"
   return {
     found: found !== null,
@@ -63,13 +45,7 @@ export function useMoveIn(onDone?: () => void): { settings: Setting[]; dialogs: 
         line: "A public playlist on Spotify, Deezer, Apple Music or YouTube. You need no account.",
         words: "import paste url address move spotify deezer apple music youtube",
         control: <Action onClick={askLink}>{linkOpen ? "Close" : "Paste a link"}</Action>, press: askLink,
-        below: linkOpen ? (
-          <form className="set-form" onSubmit={(e) => { e.preventDefault(); void readLink(String(new FormData(e.currentTarget).get("link"))) }}>
-            <input name="link" type="text" inputMode="url" autoFocus autoComplete="off" spellCheck={false} className="field" placeholder="https://open.spotify.com/playlist/…" aria-label="Link to a playlist" />
-            <button className="btn-go btn-sm" disabled={busy !== null}>{busy === "link" ? "Reading…" : "Look at it"}</button>
-            {wrong && <p role="alert" className="set-warn">{wrong}</p>}
-          </form>
-        ) : undefined,
+        below: linkOpen ? <LinkForm onFound={(what) => { setFound(what); setLinkOpen(false) }} /> : undefined,
       },
       {
         id: "list-spotify", group: "folders", section, name: "All your Spotify playlists",

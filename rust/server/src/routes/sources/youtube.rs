@@ -79,7 +79,11 @@ impl Default for YouTube {
         let files = given.is_some().then(|| std::env::var("AURORA_YTDLP_FILES").ok()).flatten();
         match super::python_here() {
             Some(starter) if given.is_none() => Self::handed_over(starter, aurora_core::paths::DB_PATH.with_file_name("python")),
-            _ => Self::with(given, files, None),
+            _ => {
+                let winget = given.is_some().then(|| std::env::var_os("AURORA_WINGET")).flatten();
+                let it = Self::with(given, files, None);
+                if let Some(winget) = winget { it.installed_by(winget.into()) } else { it }
+            }
         }
     }
 }
@@ -97,6 +101,13 @@ impl YouTube {
 
     fn of(program: YtDlp, files: Option<String>) -> Self {
         Self { program, files, known: OnePerQuestion::default(), found: OnePerQuestion::default() }
+    }
+
+    /// With this program in place of winget.
+    #[must_use]
+    pub fn installed_by(mut self, winget: PathBuf) -> Self {
+        self.program.installed_by(winget);
+        self
     }
 
     /// With another pause between the searches of [`When::Sometime`].
@@ -199,6 +210,14 @@ impl Source for YouTube {
 
     fn take(&self, file: Vec<u8>) -> Answer<'_, ()> {
         Box::pin(self.program.take(file))
+    }
+
+    fn can_install(&self) -> bool {
+        self.program.can_install()
+    }
+
+    fn install(&self) -> Answer<'_, ()> {
+        Box::pin(self.program.install())
     }
 
     fn refused(&self) -> Refusal {

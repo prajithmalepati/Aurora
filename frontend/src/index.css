@@ -307,6 +307,23 @@
   color: var(--text);
 }
 
+/* ---------- steps to do by hand ---------- */
+.steps { display: grid; gap: 14px; counter-reset: step; font-size: 14px; line-height: 1.5; color: var(--text); }
+.steps > li { position: relative; min-width: 0; padding-left: 36px; counter-increment: step; }
+.steps > li::before { content: counter(step); position: absolute; left: 0; top: -1px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--fill-soft); font-size: 13px; font-weight: 620; }
+.steps-line { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.steps-line code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 9px 12px; border-radius: 10px; background: var(--fill); font-size: 13px; user-select: text; }
+.get { display: grid; justify-items: start; gap: 14px; font-size: 14px; }
+.get > div, .get > details { width: 100%; }
+.get summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
+.get .steps { margin-top: 14px; }
+.get-here { font-size: 14px; }
+.get-here svg { display: inline; vertical-align: -2px; }
+.get-line { display: block; height: 3px; margin-top: 12px; border-radius: 2px; overflow: hidden; background: var(--fill); }
+.get-line i { display: block; width: 30%; height: 100%; border-radius: 2px; background: var(--night-lit); animation: get-run 1.6s cubic-bezier(0.77, 0, 0.175, 1) infinite alternate; }
+@keyframes get-run { to { transform: translateX(233%); } }
+@media (prefers-reduced-motion: reduce) { .get-line i { width: 100%; animation: none; opacity: 0.5; } }
+
 /* ---------- fields ---------- */
 .field,
 .field-box {

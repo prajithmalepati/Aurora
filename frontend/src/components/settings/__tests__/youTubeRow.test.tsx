@@ -8,7 +8,7 @@ vi.hoisted(() => {
   vi.stubGlobal("addEventListener", () => {})
   vi.stubGlobal("removeEventListener", () => {})
 })
-const api = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), putFile: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn(), putFile: vi.fn() }))
 vi.mock("@/lib/api", () => ({ api, getBaseUrl: () => "", withToken: (u: string) => u, BASE_URL: () => "" }))
 vi.mock("@/lib/toast", () => ({ toast: { error: vi.fn() } }))
 
@@ -36,10 +36,32 @@ afterEach(takeDown)
 
 it("cannot be switched on without yt-dlp, and says where that is from", async () => {
   const page = await open([youtube])
-  expect(page.text()).toContain("Aurora can play from YouTube when yt-dlp is installed on this computer.")
+  expect(page.text()).toContain("Aurora plays from YouTube through yt-dlp, a free program that is not on this computer yet.")
   expect(page.all((props) => !!props.href).map((props) => props.href)).toEqual(["https://github.com/yt-dlp/yt-dlp"])
   expect(page.button("Play from YouTube")).toMatchObject({ disabled: true, "aria-checked": false })
   expect(page.all((props) => props["data-press"] === true)).toEqual([])
+})
+
+it("shows the line to type where the system cannot install it, and a button where it can", async () => {
+  const byHand = await open([youtube])
+  expect(byHand.button("Install yt-dlp")).toBeUndefined()
+  expect(byHand.text()).toContain("Paste this line there")
+  await takeDown()
+
+  const page = await open([{ ...youtube, can_install: true }])
+  api.post.mockRejectedValueOnce(new Error("Windows could not install yt-dlp. Is this computer online?"))
+  await page.press("Install yt-dlp")
+  expect(api.post).toHaveBeenCalledExactlyOnceWith("/addons/aurora.youtube/install", {})
+  expect(page.text()).toContain("Is this computer online?")
+
+  let done = () => {}
+  api.post.mockReturnValueOnce(new Promise<void>((resolve) => { done = resolve }))
+  await page.press("Install yt-dlp")
+  expect(page.text()).toContain("Windows is installing yt-dlp.")
+  expect(page.text()).not.toContain("Is this computer online?")
+  await act(async () => done())
+  expect(page.button("Play from YouTube")).toMatchObject({ disabled: false, "aria-checked": false })
+  expect(page.button("Install yt-dlp")).toBeUndefined()
 })
 
 it("is switched on where yt-dlp is, and off where it has gone since", async () => {

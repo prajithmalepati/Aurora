@@ -91,6 +91,55 @@ async fn without_yt_dlp_it_says_so_and_finds_it_once_it_is_there() {
     assert_eq!(search(&f, "boats").await.status, StatusCode::OK);
 }
 
+/// Without yt-dlp, on a computer whose winget can install it.
+async fn to_install() -> Fixture {
+    let f = fixture_with(|program, files| {
+        let winget = program.with_file_name(format!("winget{}", std::env::consts::EXE_SUFFIX));
+        std::fs::rename(&program, &winget).unwrap();
+        YouTube::with(Some(program), Some(files.uri()), None).installed_by(winget)
+    })
+    .await;
+    f.songs(&[entry(&f.files, ONE, "Paper Boats", "Mira Vale - Topic", 200)]);
+    f
+}
+
+fn installed(f: &Fixture) -> Vec<String> {
+    std::fs::read_to_string(f.dir.path().join("installed")).unwrap_or_default().lines().map(str::to_string).collect()
+}
+
+#[tokio::test]
+async fn windows_installs_yt_dlp_once_and_only_when_it_is_asked_to() {
+    let f = to_install().await;
+    let row = &get(&f.app, "/api/addons").await.json()["data"][0];
+    assert_eq!((&row["ready"], &row["can_install"]), (&json!(false), &json!(true)));
+    is(&search(&f, "boats").await, 501, "yt-dlp was not found on this computer.");
+    assert!(installed(&f).is_empty());
+
+    let press = || post(&f, "/api/addons/aurora.youtube/install", Value::Null);
+    let (one, other) = tokio::join!(press(), press());
+    assert_eq!((one.status, other.status), (StatusCode::OK, StatusCode::OK));
+    let done: Vec<_> = installed(&f).into_iter().filter(|line| !line.contains("DenoLand.Deno")).collect();
+    assert_eq!(done, [
+        "install --id yt-dlp.yt-dlp --exact --source winget --silent --disable-interactivity \
+         --accept-package-agreements --accept-source-agreements --skip-dependencies"
+    ]);
+    assert_eq!(search(&f, "boats").await.json()["data"]["tracks"][0]["title"], "Paper Boats");
+}
+
+#[tokio::test]
+async fn an_install_that_fails_says_so_and_can_be_tried_again() {
+    let f = to_install().await;
+    f.mode("refused");
+    let press = || post(&f, "/api/addons/aurora.youtube/install", Value::Null);
+    is(&press().await, 502, "Windows could not install yt-dlp. Is this computer online?");
+    f.mode("");
+    assert_eq!(press().await.status, StatusCode::OK);
+
+    let other = with_one_song().await;
+    assert_eq!(get(&other.app, "/api/addons").await.json()["data"][0]["can_install"], false);
+    assert_eq!(post(&other, "/api/addons/aurora.youtube/install", Value::Null).await.status, StatusCode::NOT_IMPLEMENTED);
+}
+
 /// A ZIP that packs nothing.
 fn zip(files: &[(&str, &str)]) -> Vec<u8> {
     let (mut out, mut directory) = (Vec::new(), Vec::new());

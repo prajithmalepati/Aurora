@@ -593,7 +593,7 @@ async function firstScan({ page }) {
   })
   await page.evaluate(() => sessionStorage.setItem("e2e-first-run", "1"))
   await page.reload()
-  await page.getByRole("button", { name: /^Choose your music folder/ }).click()
+  await page.getByRole("button", { name: /^Your music folder/ }).click()
   const dialog = page.getByRole("dialog")
   await dialog.locator('input[type="text"]').first().fill(AUDIO_DIR)
   await dialog.getByRole("button", { name: "Add", exact: true }).click()
@@ -604,6 +604,61 @@ async function firstScan({ page }) {
   await page.evaluate(() => sessionStorage.removeItem("e2e-first-run"))
   page.off("request", onRequest)
   await page.unroute(url)
+}
+
+/** A first start without any music: a song is typed, yt-dlp is installed by one press, and the song plays. */
+async function firstSong({ page }) {
+  const youtube = await fakeYouTube(8013)
+  const empty = /\/api\/songs\?/
+  const look = "**/api/playlists/look/link"
+  const title = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong?.title)
+  try {
+    youtube.remove()
+    await page.route(empty, (route) => route.fulfill({ json: { data: [], meta: { total: 0 } } }))
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("e2e-first-run")) localStorage.removeItem("aurora-welcome-dismissed")
+    })
+    await page.evaluate(() => sessionStorage.setItem("e2e-first-run", "1"))
+    await page.reload()
+    const field = page.getByLabel("What do you want to hear?")
+    await field.waitFor()
+    await sleep(1500)
+    const boxes = await Promise.all([".first-folder", ".first-front", ".first-list"].map((at) => page.locator(at).boundingBox()))
+    const [folder, middle, list] = boxes
+    check("first song: the folder and the playlists stand beside the middle, whole",
+      folder.x >= 0 && folder.x + folder.width <= middle.x && list.x >= middle.x + middle.width && list.x + list.width <= page.viewportSize().width, JSON.stringify(boxes))
+    await field.fill("tide")
+    await field.press("Enter")
+    const install = page.getByRole("button", { name: "Install yt-dlp" })
+    await install.waitFor()
+    check("first song: nothing is installed before the press", youtube.asked().length === 0 && !(await apiCall("GET", "/addons")).data.find((a) => a.built_in).ready)
+    await install.click()
+    for (let i = 0; i < 150 && !((await title()) && (await readState(page)).seek > 0.3); i++) await sleep(100)
+    check("first song: after one press it plays", (await title()) === "Paper Lanterns Tide" && (await readState(page)).seek > 0.3, `${await title()}`)
+    check("first song: on the song page", await page.evaluate(() => document.documentElement.hasAttribute("data-night-now")))
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+
+    // the same with a playlist from elsewhere
+    const name = `First list ${Date.now()}`
+    const songs = [{ title: "Slow Harbour", artist: "Marlo Finch", album: null, duration: 45, isrc: null }]
+    await page.route(look, (route) => route.fulfill({ json: { data: { service: "Spotify", lists: [{ name, songs, here: 0, name_taken: false, cut: null }] } } }))
+    await page.reload()
+    await page.getByRole("button", { name: /^Bring a playlist/ }).click()
+    const link = page.getByRole("textbox", { name: "Link to a playlist" })
+    await link.fill("https://open.spotify.com/playlist/abc")
+    await link.press("Enter")
+    await page.getByRole("button", { name: "Bring in this playlist" }).click()
+    await page.locator(".night-main").getByRole("heading", { name }).waitFor()
+    check("first song: a playlist that is brought in opens", true)
+    const made = (await apiCall("GET", "/playlists")).data.find((l) => l.name === name)
+    await apiCall("DELETE", `/playlists/${made.id}`)
+  } finally {
+    await page.unroute(look)
+    await page.evaluate(() => sessionStorage.removeItem("e2e-first-run"))
+    await page.unroute(empty)
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false }).catch(() => {})
+    await youtube.end()
+  }
 }
 
 /** With the queue open, the player bar works as before; Escape closes the queue. */
@@ -4528,7 +4583,7 @@ async function youTube({ page }) {
     await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
     await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
     const setting = page.locator('[data-setting="youtube"]')
-    await setting.getByText("when yt-dlp is installed").waitFor()
+    await setting.getByText("is not on this computer yet").waitFor()
     check("youtube: without yt-dlp it cannot be switched on, and is not in the side bar", (await setting.getByRole("switch").isDisabled()) && (await side.count()) === 0)
     await setting.scrollIntoViewIfNeeded()
     await shot(page, "01-settings-without-yt-dlp")
@@ -5030,6 +5085,7 @@ const SCENARIOS = {
   "mix-header-still": mixHeaderStill,
   "long-list": longList,
   "first-scan": firstScan,
+  "first-song": firstSong,
   "queue-beside": queueBeside,
   "mix": mix,
   "same-song-next-0": (ctx) => sameSongNext(ctx, 0),

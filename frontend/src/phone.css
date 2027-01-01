@@ -888,11 +888,11 @@ html[data-phone] .first-pc {
 }
 html[data-phone="tall"] .first-start {
   --s: min(43vh, 64vw);
-  --foot: min(50vh + 14.4vw, 100vh - 216px);
+  --foot: min(50vh + 14.4vw, 100vh - 380px);
 }
 html[data-phone="wide"] .first-start {
   --s: min(43vh, 32vw);
-  --foot: min(50vh + 14.4vw, 100vh - 150px);
+  --foot: min(50vh + 14.4vw, 100vh - 196px);
 }
 html[data-phone] .first-name {
   left: calc(24px + var(--safe-left));
@@ -900,10 +900,6 @@ html[data-phone] .first-name {
 }
 html[data-phone] .first-more {
   bottom: calc(16px + var(--safe-bottom));
-}
-html[data-phone="wide"] .first-sleeve b {
-  font-size: 14px;
-  white-space: nowrap;
 }
 html[data-phone] .first-more button {
   min-height: 44px;

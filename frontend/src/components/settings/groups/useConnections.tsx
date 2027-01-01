@@ -7,7 +7,8 @@ import type { ScrobbleProviderStatus } from "@/types/scrobble"
 import { Switch } from "../controls"
 import { AddonAdd, AddonKeyForm } from "../AddonForms"
 import { ScrobbleRow } from "../ScrobbleRow"
-import { AboutYtDlpFile, YtDlpFile } from "../YtDlpFile"
+import { GetYtDlp } from "@/components/youtube/GetYtDlp"
+import { AboutYtDlpFile } from "../YtDlpFile"
 import { useKeepPlayed } from "./useKeepPlayed"
 import { useProxy } from "./useProxy"
 import type { Setting } from "../setting"
@@ -56,10 +57,10 @@ function youTube(source: Addon, toggle: (id: string, on: boolean) => Promise<voi
   const about = <a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">yt-dlp</a>
   return {
     id: "youtube", group: "connections", section: "YouTube", name: "Play from YouTube", words: "yt-dlp video online source streaming search",
-    below: file && <YtDlpFile source={source} version={file.version} />,
+    below: file || !ready ? <GetYtDlp source={source} /> : undefined,
     line: file ? <AboutYtDlpFile version={file.version} /> : ready
       ? <>Through {about}, which is installed on this computer. YouTube is then in the side bar, and is asked only while you use it.</>
-      : <>Aurora can play from YouTube when {about} is installed on this computer.</>,
+      : <>Aurora plays from YouTube through {about}, a free program that is not on this computer yet.</>,
     press: ready || enabled ? () => void toggle(id, !enabled) : undefined,
     control: <Switch label="Play from YouTube" on={enabled} busy={!ready && !enabled} onChange={(on) => void toggle(id, on)} />,
   }

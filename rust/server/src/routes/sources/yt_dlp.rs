@@ -14,6 +14,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Semaphore;
 
 use super::python::Python;
+use super::winget::{self, Winget};
 use super::{Refusal, When};
 
 /// The answer to a search is a few dozen kilobytes.
@@ -26,6 +27,8 @@ const FIRST_PATIENCE: Duration = Duration::from_secs(120);
 const PAUSE: Duration = Duration::from_secs(2);
 
 const NAME: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+/// What yt-dlp plays YouTube with.
+const DENO: &str = if cfg!(windows) { "deno.exe" } else { "deno" };
 
 /// Where yt-dlp comes from.
 pub(super) enum Origin {
@@ -35,8 +38,20 @@ pub(super) enum Origin {
     HandedOver(Arc<Python>),
 }
 
+impl Origin {
+    fn program(&self) -> Option<PathBuf> {
+        match self {
+            Self::Given(given) => is_program(given).then(|| given.clone()),
+            Self::Installed => found(NAME),
+            Self::HandedOver(python) => python.program(),
+        }
+    }
+}
+
 pub(super) struct YtDlp {
-    from: Origin,
+    from: Arc<Origin>,
+    /// What installs it, where the system can.
+    winget: Option<Winget>,
     patience: Duration,
     running: Arc<Semaphore>,
     /// Of those running, one at most is for later: what the listener waits for always finds a place.
@@ -49,7 +64,8 @@ pub(super) struct YtDlp {
 impl YtDlp {
     pub(super) fn new(from: Origin, patience: Option<Duration>) -> Self {
         Self {
-            from,
+            winget: matches!(from, Origin::Installed).then(Winget::default),
+            from: Arc::new(from),
             patience: patience.unwrap_or(PATIENCE),
             running: Arc::new(Semaphore::new(2)),
             ahead: Arc::new(Semaphore::new(1)),
@@ -60,15 +76,25 @@ impl YtDlp {
 
     /// Looked for anew each time: it may just have been installed.
     pub(super) fn program(&self) -> Option<PathBuf> {
-        match &self.from {
-            Origin::Given(given) => is_program(given).then(|| given.clone()),
-            Origin::Installed => places().into_iter().map(|folder| folder.join(NAME)).find(|file| is_program(file)),
-            Origin::HandedOver(python) => python.program(),
-        }
+        self.from.program()
+    }
+
+    pub(super) fn can_install(&self) -> bool {
+        self.winget.as_ref().is_some_and(|winget| winget.program().is_some())
+    }
+
+    pub(super) fn installed_by(&mut self, winget: PathBuf) {
+        self.winget = Some(Winget::given(winget));
+    }
+
+    pub(super) async fn install(&self) -> Result<(), Refusal> {
+        let Some(winget) = &self.winget else { return Err(no(StatusCode::NOT_IMPLEMENTED, "Aurora cannot have it installed here.")) };
+        let from = self.from.clone();
+        winget.install(move || from.program().is_some(), found(DENO).is_some()).await
     }
 
     pub(super) fn handed_over(&self) -> Option<&Arc<Python>> {
-        match &self.from {
+        match &*self.from {
             Origin::HandedOver(python) => Some(python),
             _ => None,
         }
@@ -82,7 +108,14 @@ impl YtDlp {
                 "yt-dlp was not found on this computer."
             })
         })?;
-        let Some(python) = self.handed_over().cloned() else { return Ok(Command::new(program)) };
+        let Some(python) = self.handed_over().cloned() else {
+            let mut command = Command::new(program);
+            // it looks for Deno in its PATH, and both may have been installed since Aurora was started
+            if let Ok(path) = std::env::join_paths(places()) {
+                command.env("PATH", path);
+            }
+            return Ok(command);
+        };
         tokio::task::spawn_blocking(move || python.prepare().map(|()| python.command(&program)))
             .await
             .map_err(io::Error::other)
@@ -155,6 +188,10 @@ fn is_program(file: &Path) -> bool {
     facts.is_file()
 }
 
+fn found(name: &str) -> Option<PathBuf> {
+    places().into_iter().map(|folder| folder.join(name)).find(|file| is_program(file))
+}
+
 /// The folders of the PATH, then those programs are usually installed to: an app started from the desktop often has a
 /// shorter PATH than the shell.
 fn places() -> Vec<PathBuf> {
@@ -180,8 +217,9 @@ fn places() -> Vec<PathBuf> {
             whole("/usr/bin"),
         ]
     };
+    let by_winget = if cfg!(windows) { winget::folders() } else { vec![] };
     // "." and the like would be the folder Aurora happens to run in
-    std::env::split_paths(&path).chain(usual.into_iter().flatten()).filter(|folder| folder.is_absolute()).collect()
+    std::env::split_paths(&path).chain(usual.into_iter().flatten()).chain(by_winget).filter(|folder| folder.is_absolute()).collect()
 }
 
 fn arranged(mut command: Command, options: &[&str], what: Option<&str>, reads_config: bool) -> Command {
@@ -367,6 +405,6 @@ mod tests {
     fn only_whole_places_are_looked_in() {
         assert!(places().iter().all(|p| p.is_absolute()));
         let last = places().pop().unwrap();
-        assert!(last.ends_with(if cfg!(windows) { "chocolatey\\bin" } else { "bin" }), "{}", last.display());
+        assert!(last.ends_with(if cfg!(windows) { "DenoLand.Deno_Microsoft.Winget.Source_8wekyb3d8bbwe" } else { "bin" }), "{}", last.display());
     }
 }
