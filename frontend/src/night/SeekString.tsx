@@ -31,6 +31,8 @@ export interface SeekStringProps {
   disabled?: boolean
   /** the wave swings wider */
   large?: boolean
+  /** it lies in a pane that is mostly this bar */
+  groove?: boolean
   className?: string
 }
 
@@ -178,6 +180,7 @@ class Painter {
       flow: flow * (1 + 0.3 * this.grown.v),
       grab: this.grab.v,
       pointer: [this.lightAt, light],
+      groove: this.live().groove,
       inks: this.inks,
     })
   }

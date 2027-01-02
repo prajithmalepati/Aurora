@@ -268,6 +268,16 @@ html[data-phone] .night-vol {
 html[data-phone] .night-seek-bar {
   height: 44px;
 }
+/* a drop of the song's light on the groove (Wave.draw), large enough for a thumb to follow */
+html[data-phone][data-night-now] .night-seek-thumb {
+  width: 22px;
+  height: 22px;
+  margin: -11px;
+  background: linear-gradient(color-mix(in oklab, var(--night-lit), white 30%), var(--night-lit) 60%);
+  box-shadow:
+    0 2px 7px rgb(0 0 0 / 0.5),
+    0 0 14px color-mix(in oklab, var(--night-lit) 45%, transparent);
+}
 
 /* ---------- the song page ---------- */
 /* a finger anywhere on it changes the song, or pulls the page down (swipeSong.ts) */

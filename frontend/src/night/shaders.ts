@@ -209,8 +209,8 @@ export const FS_QUARTER = `#version 300 es
 precision highp float; out vec4 o; uniform sampler2D uS; uniform vec2 uSize; void main(){ vec2 p=gl_FragCoord.xy/uSize,d=.25/uSize; vec3 c=vec3(0);
   for(int i=0;i<4;i++) c+=min(textureLod(uS,p+d*vec2(i&1,i>>1)*2.-d,0.).rgb,vec3(6.)); o=vec4(c*.25,1);}`
 const SOFT = `
-uniform sampler2D uH; uniform float uStart; uniform vec2 uRes; vec3 S(vec2 p,float l){return textureLod(uH,vec2(p.x,uRes.y-p.y)/uRes,l-uStart).rgb;}
-vec3 soft(vec2 p,float l){float e=exp2(l+1.)*.62;vec3 s=S(p,l)*4.;for(int i=0;i<4;i++){float a=float(i)*1.5708+.4;vec2 d=vec2(cos(a),sin(a))*e;s+=S(p+d,l)*2.+S(p+d.yx*vec2(1.5,-1.5),l);}return s/16.;}
+uniform sampler2D uH; uniform float uStart,uWide; uniform vec2 uRes; vec3 S(vec2 p,float l){return textureLod(uH,vec2(p.x,uRes.y-p.y)/uRes,l-uStart).rgb;}
+vec3 soft(vec2 p,float l){float e=exp2(l+1.)*.62*uWide;vec3 s=S(p,l)*4.;for(int i=0;i<4;i++){float a=float(i)*1.5708+.4;vec2 d=vec2(cos(a),sin(a))*e;s+=S(p+d,l)*2.+S(p+d.yx*vec2(1.5,-1.5),l);}return s/16.;}
 `
 export const FS_BLOOM = `#version 300 es
 precision highp float; out vec4 o; uniform vec2 uSize; uniform float uThr; ${SOFT}
@@ -237,14 +237,14 @@ export const VS_GL = `#version 300 es
 precision highp float; uniform vec2 uRes; uniform vec4 uG; uniform float uK; out vec2 vP;
 void main(){vec2 k=vec2(gl_VertexID&1,gl_VertexID>>1); vP=uG.xy-72.*uK+k*(uG.zw+144.*uK); gl_Position=vec4(vP.x/uRes.x*2.-1.,1.-vP.y/uRes.y*2.,0,1);}`
 export const FS_GL = `#version 300 es
-precision highp float; out vec4 o; in vec2 vP; uniform vec4 uG,uGp; uniform vec3 uTint; uniform float uK; ${SOFT}
+precision highp float; out vec4 o; in vec2 vP; uniform vec4 uG,uGp; uniform vec3 uTint; uniform vec4 uLens; uniform float uK; ${SOFT}
 uniform float uRy;
 float sd(vec2 p){vec2 R=vec2(uGp.x,uRy),q=abs(p-uG.xy-uG.zw*.5)-uG.zw*.5+R;if(q.x<=0.||q.y<=0.)return max(q.x-R.x,q.y-R.y);float n=uGp.w;vec2 u=q/R,a=pow(u,vec2(n-1.));float f=pow(dot(a,u),1./n);return (f-1.)/length(pow(f,1.-n)*a/R);}
 void main(){ float d=sd(vP),A=uGp.z; if(d>1.){ float ds=max(sd(vP-vec2(0.,7.*uK)),0.); o=vec4(0,0,0,.42*exp(-ds/(15.*uK))*(1.-smoothstep(30.*uK,64.*uK,ds))*A); return; }
   vec2 e=vec2(.8,0); vec2 n=normalize(vec2(sd(vP+e)-sd(vP-e),sd(vP+e.yx)-sd(vP-e.yx))+1e-5);
-  float bz=min(20.*uK,min(uG.z,uG.w)*.40),k=clamp(1.+d/bz,0.,1.); float bend=(1.-sqrt(max(1.-k*k*k*k,0.)))*bz*1.7;
-  float lod=mix(uGp.y,1.2,k*k*k); vec2 q=vP-n*bend; vec3 g=soft(q,lod); g.r=mix(g.r,S(q-n*k*2.*uK,lod).r,.6*k);
-  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.35),0.); g=g/(1.+g*2.4)*mix(.36,1.,k*k*k)+vec3(.0062,.0068,.0092);
+  float bz=min(uLens.y*uK,min(uG.z,uG.w)*.40),k=clamp(1.+d/bz,0.,1.); float bend=(1.-sqrt(max(1.-k*k*k*k,0.)))*bz*1.7;
+  float lod=mix(uGp.y-uLens.z,1.2,k*k*k); vec2 q=vP-n*bend; vec3 g=soft(q,lod); g.r=mix(g.r,S(q-n*k*2.*uK,lod).r,.6*k);
+  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.35),0.); g=g/(1.+g*mix(uLens.w,2.4,k*k*k))*mix(uLens.x,1.,k*k*k)+vec3(.0062,.0068,.0092);
   float lit=dot(n,normalize(vec2(-.9,-1.))); float hot=pow(max(lit,0.),6.)*.60+pow(max(-lit,0.),6.)*.36+.014;
   g+=(smoothstep(1.7*uK,.1,abs(d+.9*uK))*hot+smoothstep(-9.*uK,0.,d)*hot*.10)*mix(vec3(1),uTint,.25);
   g=g/(1.+max(g-.72,0.)*.85); g=pow(g,vec3(1./2.2)); float a=clamp(.5-d,0.,1.)*A; float sh=.42*A; o=vec4(g*a,a+(1.-a)*sh*step(0.,d+.5)); } `

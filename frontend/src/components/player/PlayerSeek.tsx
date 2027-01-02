@@ -1,6 +1,7 @@
 /* The seek string wired to the player. It renders when the store's position does, four times a second; the frames in
    between are drawn by SeekString without React. */
 import { useEffect, useState } from "react"
+import { usePhone } from "@/lib/phone"
 import { coverUrls } from "@/night/covers"
 import { followLevels } from "@/night/followLevels"
 import type { Levels } from "@/night/levels"
@@ -38,6 +39,7 @@ export function PlayerSeek({ song, hasSong, seekTo }: { song: Song; hasSong: boo
   const isBuffering = usePlayerStore((s) => s.isBuffering)
   const mode = useSettingsStore((s) => s.lightShow)
   const large = useStage((s) => s.lifted)
+  const phone = usePhone() !== null
   const levels = useLevels(song)
   const palette = useCoverPalette(coverUrls(song).thumbUrl)
   const seconds = (ms: number | undefined) => (ms && ms > 0 ? ms / 1000 : undefined)
@@ -54,6 +56,7 @@ export function PlayerSeek({ song, hasSong, seekTo }: { song: Song; hasSong: boo
       palette={palette}
       mode={mode}
       large={large}
+      groove={large && phone}
       buffering={hasSong && isBuffering}
       trimStart={seconds(song.start_time_ms)}
       trimEnd={seconds(song.end_time_ms)}
