@@ -245,12 +245,12 @@ vec3 sharp(vec2 p){ vec2 e=vec2(.35*uK,-.35*uK); vec3 c=vec3(0); for(int i=0;i<4
 void main(){ float d=sd(vP),A=uGp.z; if(d>1.){ float ds=max(sd(vP-vec2(0.,7.*uK)),0.); o=vec4(0,0,0,.42*exp(-ds/(15.*uK))*(1.-smoothstep(30.*uK,64.*uK,ds))*A); return; }
   vec2 e=vec2(.8,0); vec2 n=normalize(vec2(sd(vP+e)-sd(vP-e),sd(vP+e.yx)-sd(vP-e.yx))+1e-5);
   // the round of the edge: how steep it is there, and by how much a look straight down is turned (a refraction of 1.5)
-  float bz=min(uLens.y*uK,min(uG.z,uG.w)*.46),k=clamp(1.+d/bz,0.,1.),k4=k*k*k*k,high=pow(max(1.-k4,0.),.25);
+  float bz=min(uLens.y*uK,min(uG.z,uG.w)*.33),k=clamp(1.+d/bz,0.,1.),k4=k*k*k*k,high=pow(max(1.-k4,0.),.25);
   float i=atan(k*k*k/max(high*high*high,.02)),off=tan(i-asin(sin(i)/1.5))*(.55+.45*high)*bz*uLens.x;
-  float clear=smoothstep(.12,.75,k); vec3 g=vec3(0);
+  float clear=smoothstep(.25,.9,k); vec3 g=vec3(0);
   if(clear<1.) g=soft(vP-n*off,uGp.y-uLens.z);
   if(clear>0.) g=mix(g,vec3(sharp(vP-n*off*.93).r,sharp(vP-n*off).g,sharp(vP-n*off*1.07).b),clear);
-  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.6),0.); g=g*mix(1.4,1.8,clear)/(1.+max(l,0.)*mix(uLens.w,2.,clear*clear))+vec3(.0022,.0027,.0045);
+  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.6),0.); g=g*mix(1.4,1.8,clear)/(1.+max(l,0.)*mix(uLens.w,3.,clear*clear))+vec3(.0022,.0027,.0045);
   // light: in through the top edge and out through the bottom one, a hair of it, and a breath of it inside the round
   float lit=dot(n,normalize(vec2(-.55,-1.))),hot=pow(max(lit,0.),2.5)*.62+pow(max(-lit,0.),4.)*.34+.03;
   vec3 beside=soft(vP+n*26.*uK,4.2)*1.6; beside=beside/(1.+beside);

@@ -167,6 +167,8 @@ html[data-phone][data-keyboard] .night-float {
 /* the player as one slim line: cover, title, play, next */
 html[data-phone] .night-bar {
   height: 60px;
+  /* under it may lie the brightest cover there is */
+  text-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: "who tp";
   column-gap: 8px;
@@ -197,7 +199,7 @@ html[data-phone] .night-bar[data-idle] {
 html[data-phone] .night-idle small {
   display: block;
   font-size: 12px;
-  color: #a4a8b4;
+  color: var(--night-t2);
 }
 html[data-phone] .night-shuffle-all {
   display: block;

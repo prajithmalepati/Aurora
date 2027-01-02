@@ -34,7 +34,7 @@ const AGAIN_MS = 5000
 /** see RoomFrame.lens */
 const LENS: RoomFrame["lens"] = [1.2, 24, 0.9, 18]
 /** a phone's panes are small and lie on the dim end of the ground: clearer, or they are gray cards */
-const PHONE_LENS: RoomFrame["lens"] = [2.1, 32, 2.1, 6]
+const PHONE_LENS: RoomFrame["lens"] = [2.1, 32, 2.1, 9]
 
 /** what people may turn down or off in the look */
 export interface Look {
