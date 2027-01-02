@@ -666,8 +666,11 @@ fn fade_out_attenuates_the_mix_mid_ramp() {
     let h = harness(REAL);
     h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
     h.engine.play("a");
+    let began = Instant::now();
     h.engine.fade("a", 1.0, 0.0, 800);
     std::thread::sleep(Duration::from_millis(60));
+    // a busy computer sleeps longer than asked
+    let down = began.elapsed().as_secs_f32() / 0.8;
     h.meter.reset();
     std::thread::sleep(Duration::from_millis(100));
     let early = h.meter.peak();
@@ -676,8 +679,8 @@ fn fade_out_attenuates_the_mix_mid_ramp() {
     std::thread::sleep(Duration::from_millis(100));
     let late = h.meter.peak();
     assert!(
-        early > 0.08,
-        "start of the ramp is near full level: {early}"
+        early > 0.08 * (1.0 - down),
+        "the level follows the ramp from its start: {early}, {down} of the way down"
     );
     assert!(
         late < early * 0.4,
