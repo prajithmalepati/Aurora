@@ -592,6 +592,21 @@ async fn a_song_from_youtube_is_looked_up_by_what_it_is_called_and_not_the_video
 }
 
 #[tokio::test]
+async fn a_video_longer_than_its_song_gets_the_words_without_their_times() {
+    let _guard = ENV_LOCK.lock().await;
+    let server = MockServer::start().await;
+    lrclib_at(&server);
+    let hits = [hit_of("Paper Boats", "Ines", "Glass Harbor", 260.0), hit_of("Paper Boats", "Ines", "Glass Harbor", 200.0)];
+    searched("paper boats glass harbor").respond_with(ResponseTemplate::new(200).set_body_json(hits)).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/search")).respond_with(ResponseTemplate::new(200).set_body_json(Value::Array(vec![]))).mount(&server).await;
+    let f = fixture();
+    let uri = |seconds: u32| format!("/api/lyrics/outside?title=Paper%20Boats%20Full%20Video%20|%20Glass%20Harbor%20|%20Ines&artist=Tide&duration={seconds}&online=1");
+    let found = get(&f.app, &uri(204)).await.1["data"].clone();
+    assert_eq!((&found["synced"], &found["plain"]), (&Value::Null, &Value::from("la")));
+    assert_eq!(get(&f.app, &uri(230)).await.1["data"]["plain"], Value::Null, "another version");
+}
+
+#[tokio::test]
 async fn a_gray_row_is_looked_up_with_the_names_the_playlist_has() {
     let _guard = ENV_LOCK.lock().await;
     let server = MockServer::start().await;
