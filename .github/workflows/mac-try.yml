@@ -1,0 +1,89 @@
+name: Mac trial
+# Only the trial branch: does Aurora build and open on a Mac? The app is signed for this machine only ("ad hoc"), so
+# another Mac asks before it opens it.
+
+on:
+  push:
+    branches: [try/mac]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-try
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Rust
+        run: rustup toolchain install
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+      - name: Set up ffmpeg, which the tests make their songs with
+        # the plain one cannot write Ogg Vorbis
+        run: brew install --quiet ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
+      - name: How fast a song starts
+        run: cargo run --release --locked -p aurora_audio --example start_time
+        working-directory: rust
+      - name: Library, server and sound
+        run: cargo test --locked --no-fail-fast
+        working-directory: rust
+      - name: The sound once more, warm
+        if: always()
+        run: for i in 1 2 3; do cargo test --locked --no-fail-fast -p aurora_audio --test engine; done
+        working-directory: rust
+
+  app:
+    name: App
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+        working-directory: frontend
+      - name: Set up Rust
+        run: rustup toolchain install
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            rust
+            frontend/src-tauri
+      - name: Build the server
+        run: cargo build --release --locked -p aurora_server && mkdir -p ../frontend/src-tauri/backend-bin && cp target/release/aurora_server ../frontend/src-tauri/backend-bin/
+        working-directory: rust
+      - name: Build the app
+        run: npx tauri build --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
+        working-directory: frontend
+      - name: Open it
+        run: |
+          app=$(find frontend/src-tauri/target/release/bundle/macos -name '*.app' -maxdepth 1)
+          mkdir -p out music && cp frontend/src-tauri/target/release/bundle/dmg/*.dmg out/
+          du -sh "$app" out/*.dmg
+          codesign -dv "$app" 2>&1 | head -5
+          export AURORA_DATA_DIR="$RUNNER_TEMP/aurora"
+          "$app"/Contents/MacOS/* > out/shell.log 2>&1 &
+          for i in $(seq 40); do pgrep -f aurora_server > /dev/null && break; sleep 1; done
+          sleep 12
+          screencapture -x out/window.png || true
+          tail -40 out/shell.log
+          pgrep -fl aurora_server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac
+          path: out

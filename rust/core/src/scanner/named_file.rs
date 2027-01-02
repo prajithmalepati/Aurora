@@ -251,7 +251,10 @@ mod tests {
             // a container may say that the last packet is not played to its end
             let same = was.len().min(now.len());
             assert!(same > 11 * 48_000 * 4 && was.len().abs_diff(now.len()) < 4 * 2880, "{name}: {} and {}", was.len(), now.len());
-            assert!(was[..same] == now[..same], "{name}: it sounds different");
+            let samples = |sound: &[u8]| sound[..same].as_chunks::<2>().0.iter().map(|s| i32::from(i16::from_le_bytes(*s))).collect::<Vec<_>>();
+            let most = samples(&was).iter().zip(samples(&now)).map(|(a, b)| (a - b).abs()).max();
+            // ffmpeg on a Mac rounds the last samples of a block its own way
+            assert!(most <= Some(1), "{name}: it sounds different, by up to {most:?}");
 
             let read = lofty::read_from_path(&made).unwrap();
             let tag = read.primary_tag().unwrap();
