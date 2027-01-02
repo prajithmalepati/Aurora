@@ -1770,6 +1770,8 @@ async function ownLyrics({ page, lib }) {
   const { data: list } = await apiCall("POST", "/playlists", { name: "Telugu evenings", color: "#a78bfa" })
   await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: song.id })
   const lookup = (on) => page.evaluate((on) => window.__auroraTest.settings.getState().setLyricsOnlineLookup(on), on)
+  // a scenario before this one may have found words for it
+  await apiCall("DELETE", `/songs/${song.id}/lyrics/choice`)
   const words = page.locator(".sky-lyrics")
   const press = (name) => words.getByRole("button", { name, exact: true }).click()
   const dialog = page.getByRole("dialog", { name: /^Lyrics for / })
@@ -3012,6 +3014,7 @@ async function cloudStorage({ page }) {
     await net.send("Network.setCacheDisabled", { cacheDisabled: true })
     const passedBefore = fake.state.passedOn
     await setCrossfade(page, 0)
+    await setRepeat(page, "none")
     await playQueue(page, [first, second])
     await sleep(2500)
     const one = await readState(page)
@@ -4976,8 +4979,11 @@ async function youTube({ page }) {
     await main.getByText("Search YouTube for a song or an artist.").waitFor()
     check("youtube: yt-dlp is not started before something is searched for", youtube.asked().length === 0, youtube.asked().join())
     await shot(page, "03-empty")
-    await main.getByRole("button", { name: "Find some" }).click()
-    await main.getByText("Play a few songs first").waitFor()
+    // where no scenario before this one has played anything
+    if (!(await apiCall("GET", "/history")).data.length) {
+      await main.getByRole("button", { name: "Find some" }).click()
+      await main.getByText("Play a few songs first").waitFor()
+    }
     const song = { external_id: youtube.id(1), title: "Paper Lanterns Tide", artist: "Mira Vale", duration: 30 }
     await apiCall("POST", "/addons/aurora.youtube/heard", { song, started_at: Math.floor(Date.now() / 1000) - 600, listened_ms: 30_000 })
     await main.getByRole("button", { name: "Find some" }).click()
@@ -5472,7 +5478,7 @@ const sounds = (page) => page.evaluate(() => (window.Howler?._howls ?? []).flatM
   .map(({ _node: node }) => ({ volume: node.volume, muted: node.muted, at: node.currentTime, waits: howl._queue.length }))))
 
 /** The next song is ready, but the place it begins at is not, and comes only after the fade: it is heard all the same. */
-async function lateStart({ page, lib }) {
+async function lateStart({ page: first, lib }) {
   const line = createServer((req, res) => {
     const from = Number(/bytes=(\d+)/.exec(req.headers.range ?? "")?.[1] ?? 0)
     const asked = request(API + req.url, { method: req.method, headers: { ...req.headers, host: new URL(API).host } }, async (answer) => {
@@ -5492,9 +5498,11 @@ async function lateStart({ page, lib }) {
     req.pipe(asked)
   })
   await new Promise((done, fail) => line.once("error", fail).listen(8014, "127.0.0.1", done))
+  // a window of its own: what it is told at its start holds for good
+  const page = await first.context().browser().newPage()
   try {
-    await page.addInitScript((address) => { window.__AURORA_BASE_URL__ = address }, "http://127.0.0.1:8014")
-    await page.reload()
+    await page.addInitScript((address) => { window.__AURORA_BASE_URL__ = address; localStorage.setItem("aurora-welcome-dismissed", "1") }, "http://127.0.0.1:8014")
+    await page.goto(first.url())
     await page.waitForFunction(() => window.__auroraTest !== undefined)
     await page.evaluate(() => window.__auroraTest.settings.setState({ respectTrims: true }))
     for (const [i, curve] of ["equalpower", "linear", "lagged", "overlap"].entries()) {
@@ -5509,6 +5517,7 @@ async function lateStart({ page, lib }) {
       await page.evaluate(() => window.__auroraTest.player.getState().stop())
     }
   } finally {
+    await page.close()
     line.close()
     line.closeAllConnections()
   }
