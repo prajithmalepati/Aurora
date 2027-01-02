@@ -107,7 +107,7 @@ export type Aurora = keyof typeof AURORAS
 /* The light at the horizon (p.y: how far from it, in the sky's own measure), and what still water below it holds of the
    sky: drawn out toward the viewer, and weaker the steeper one looks at it. */
 const WATER = `
-vec3 rim(vec2 p){ return uHor*.32*exp(-p.y*9.)+(uHor*.25+sky(vec2(p.x,.10),5.)*uAur*.85)*exp(-p.y*48.); }
+vec3 rim(vec2 p){ return uHor*.32*exp(-p.y*9.)+(uHor*.35+sky(vec2(p.x,.10),5.)*uAur*1.5)*exp(-p.y*40.); }
 vec3 water(vec2 p){ float far=1./(p.y+.035); p.x+=(ns(vec2(p.x*far*2.6,far*9.-uT*.35))-.5)*.010; vec3 c=vec3(0);
   for(int i=0;i<4;i++) c+=sky(vec2(p.x,p.y*(.72+.19*float(i))),1.6); return c*.25*(.18+.66*exp(-p.y*5.5)); }`
 /* The same picture with less light, for words to stand on: only its very brightest parts give way further */
@@ -163,23 +163,22 @@ void main(){o=texelFetch(uArr,ivec3(gl_FragCoord.xy,int(uLayer+.5)),0);}`
 export const VS_TILE = `#version 300 es
 precision highp float; layout(location=0) in vec4 aBox; layout(location=1) in vec4 aEx; // x,y,size,lift | vis,layer,glow,seed
 ${NOISE}${LIGHT}${CAM}
-uniform vec2 uCopy,uTilt,uRoll; uniform float uBeat,uLean; /* uLean: how steeply the floor climbs toward the horizon. uRoll: how far the floor has rolled and how deep it is, or 0 for the wall */ out vec2 vP,vW,vUV; out vec3 vA; out float vHalf,vZ; flat out vec4 vEx;
+uniform vec2 uCopy,uTilt,uRoll; uniform float uBeat; /* uRoll: how far the floor has rolled and how deep it is, or 0 for the wall */ out vec2 vP,vW,vUV; out vec3 vA; out float vHalf,vZ; flat out vec4 vEx;
 void main(){
   vec2 k=vec2(gl_VertexID&1,gl_VertexID>>1)-.5; float sz=aBox.z; vec2 c=aBox.xy+sz*.5+uCopy;
   if(uRoll.y>0.) c.y=uCopy.y-mod(aBox.y-uRoll.x,uRoll.y);
   float near=exp(-dot(c-uKeyP[1],c-uKeyP[1])/(uR*uR*2.));
   float z=aBox.w*46.+ringAt(c)*70.+near*uBeat*14.*(.4+.6*aEx.w);
   float sc=mix(.7,1.,aEx.x); vec2 l=k*(sz*sc+3.); z+=dot(k,uTilt)*max(aBox.w,0.)*44.;
-  vec2 w=c+l; z+=uLean*max(uO.y-w.y-uC.y,0.); gl_Position=project(vec3(w.x-uO.x,uO.y-w.y,z));
+  vec2 w=c+l; gl_Position=project(vec3(w.x-uO.x,uO.y-w.y,z));
   vA=aurLight(w)*uAur*.8+uAmb; vP=l;vHalf=sz*sc*.5;vW=w;vUV=l/(sz*sc)+.5;vEx=aEx;vZ=gl_Position.w; }`
 export const FS_TILE = `#version 300 es
-precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr,uSharp; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uRim,uDpr,uHead,uSkyLod,uSheer,uLean; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
+precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr,uSharp; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uRim,uDpr,uHead,uSkyLod,uSheer; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 in vec2 vP,vW,vUV; in vec3 vA; in float vHalf,vZ; flat in vec4 vEx;
 ${NOISE}${LIGHT}${CORNER}${WATER}
 void main(){
   float r=min(13.4,vHalf*.204)*${SUPER.reach}; vec2 q=abs(vP)-vHalf+r; float d=corner(q,r);
   float a=clamp(.5-d/max(fwidth(d),.001),0.,1.)*vEx.x*uFade; vec2 at=gl_FragCoord.xy/uDpr;
-  if(uLean>0.) a*=smoothstep(0.,.05,(uRim-at.y)/uRes.y+.05*(1.-min(uLean*12.,1.))); // it ends where the sky begins
   // the ground lies down below the horizon; the wall passes out of sight under the header, and the sky stays
   a*=uFog<9e4?(1.-smoothstep(-.02,.20,(at.y-uRim)/uRes.y/.62)):smoothstep(uHead-18.,uHead+16.,uRes.y-at.y); if(a<.004) discard;
   vec2 uv=clamp(vUV,0.,1.),dx=dFdx(vUV),dy=dFdy(vUV); vec3 t=(vEx.y<0.?textureGrad(uSharp,vec3(uv,-vEx.y-1.),dx,dy):textureGrad(uArr,vec3(uv,vEx.y),dx,dy)).rgb; t*=t; vec3 L=vA+keyLight(vW);
@@ -187,7 +186,7 @@ void main(){
   if(uTorch>.01){ vec2 dc=vW-uCur; L+=uTorch*exp(-dot(dc,dc)/42000.)*.6; }
   L=mix(L,vec3(1.04),vEx.z); vec3 col=t*L;
   if(uFog<9e4){ float fog=exp(-max(vZ-1000.,0.)/uFog); vec2 sf=gl_FragCoord.xy/uDpr,sv=vec2(sf.x/uRes.x,(uMir-sf.y)/uRes.y/.62);
-    if(uSheer>.5){ float m=max(sv.y,0.); vec3 w=water(vec2(sv.x,m))*uAur; col=mix(vec3(.0034,.0044,.0086)+rim(vec2(sv.x,m))+w,col+w*(.35+.8*t),exp(-max(vZ-1000.,0.)/3000.)); }
+    if(uSheer>.5){ float m=max(sv.y,0.); vec3 w=water(vec2(sv.x,m))*uAur; col=mix(vec3(.0034,.0044,.0086)+rim(vec2(sv.x,m))+w,col+w*(.30+3.*t),exp(-max(vZ-1000.,0.)/uFog)); }
     else { col+=sky(sv+vec2(0.,.05),3.5)*uAur*(.05+.30*exp(-sv.y*4.))*(.5+t); col=mix(vec3(.0060,.0075,.0135)+uHor+sky(sv+vec2(0.,.02),3.)*uAur*.62,col,fog); } }
   else { float e=smoothstep(-2.6,-.4,d); vec2 g=q.x>q.y?vec2(sign(vP.x),0.):vec2(0.,sign(vP.y)); col+=e*(max(dot(g,normalize(uKeyP[1]-vW+.01)),0.)*keyLight(vW)*.32+max(-g.y,0.)*.012+vEx.z*uKeyC[1]*.20); }
   o=vec4(col*a,a); }`
@@ -232,20 +231,30 @@ void main(){ vec2 uv=gl_FragCoord.xy/uRes; float y=uRes.y-gl_FragCoord.y; vec4 s
   // the covers on the ground are pictures under words: quieter than the sky's soft light
   if(list>.001) c=mix(c,held(c*mix(.72,.95,uWater.y*smoothstep(uWater.x+20.*uK,uWater.x+190.*uK,y)*(1.-smoothstep(uRes.y-120.*uK,uRes.y-70.*uK,y)))),list);
   c=tone(c); c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/220.; o=vec4(c,1);} `
-/* Glass: the edge is a lens, the middle is frosted, and light catches two opposite corners. No outline. */
+/* Glass: a pane as thick as its edge is round. The edge is a lens: it bends the picture under it as real glass does,
+   and is as sharp as that picture. The middle is flat and a little frosted, for words. Light runs along the rim: white from
+   above and back from below, and in between whatever shines beside the pane. */
 export const VS_GL = `#version 300 es
 precision highp float; uniform vec2 uRes; uniform vec4 uG; uniform float uK; out vec2 vP;
 void main(){vec2 k=vec2(gl_VertexID&1,gl_VertexID>>1); vP=uG.xy-72.*uK+k*(uG.zw+144.*uK); gl_Position=vec4(vP.x/uRes.x*2.-1.,1.-vP.y/uRes.y*2.,0,1);}`
 export const FS_GL = `#version 300 es
-precision highp float; out vec4 o; in vec2 vP; uniform vec4 uG,uGp; uniform vec3 uTint; uniform vec4 uLens; uniform float uK; ${SOFT}
+precision highp float; out vec4 o; in vec2 vP; uniform sampler2D uS; uniform vec4 uG,uGp; uniform vec3 uTint; uniform vec4 uLens; uniform float uK; ${SOFT}
 uniform float uRy;
 float sd(vec2 p){vec2 R=vec2(uGp.x,uRy),q=abs(p-uG.xy-uG.zw*.5)-uG.zw*.5+R;if(q.x<=0.||q.y<=0.)return max(q.x-R.x,q.y-R.y);float n=uGp.w;vec2 u=q/R,a=pow(u,vec2(n-1.));float f=pow(dot(a,u),1./n);return (f-1.)/length(pow(f,1.-n)*a/R);}
+vec3 sharp(vec2 p){ vec2 e=vec2(.35*uK,-.35*uK); vec3 c=vec3(0); for(int i=0;i<4;i++) c+=min(textureLod(uS,vec2(p.x+e[i&1],uRes.y-p.y+e[i>>1])/uRes,0.).rgb,vec3(4)); return c*.25; }
 void main(){ float d=sd(vP),A=uGp.z; if(d>1.){ float ds=max(sd(vP-vec2(0.,7.*uK)),0.); o=vec4(0,0,0,.42*exp(-ds/(15.*uK))*(1.-smoothstep(30.*uK,64.*uK,ds))*A); return; }
   vec2 e=vec2(.8,0); vec2 n=normalize(vec2(sd(vP+e)-sd(vP-e),sd(vP+e.yx)-sd(vP-e.yx))+1e-5);
-  float bz=min(uLens.y*uK,min(uG.z,uG.w)*.40),k=clamp(1.+d/bz,0.,1.); float bend=(1.-sqrt(max(1.-k*k*k*k,0.)))*bz*1.7;
-  float lod=mix(uGp.y-uLens.z,1.2,k*k*k); vec2 q=vP-n*bend; vec3 g=soft(q,lod); g.r=mix(g.r,S(q-n*k*2.*uK,lod).r,.6*k);
-  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.35),0.); g=g/(1.+g*mix(uLens.w,2.4,k*k*k))*mix(uLens.x,1.,k*k*k)+vec3(.0062,.0068,.0092);
-  float lit=dot(n,normalize(vec2(-.9,-1.))); float hot=pow(max(lit,0.),6.)*.60+pow(max(-lit,0.),6.)*.36+.014;
-  g+=(smoothstep(1.7*uK,.1,abs(d+.9*uK))*hot+smoothstep(-9.*uK,0.,d)*hot*.10)*mix(vec3(1),uTint,.25);
+  // the round of the edge: how steep it is there, and by how much a look straight down is turned (a refraction of 1.5)
+  float bz=min(uLens.y*uK,min(uG.z,uG.w)*.46),k=clamp(1.+d/bz,0.,1.),k4=k*k*k*k,high=pow(max(1.-k4,0.),.25);
+  float i=atan(k*k*k/max(high*high*high,.02)),off=tan(i-asin(sin(i)/1.5))*(.55+.45*high)*bz*uLens.x;
+  float clear=smoothstep(.12,.75,k); vec3 g=vec3(0);
+  if(clear<1.) g=soft(vP-n*off,uGp.y-uLens.z);
+  if(clear>0.) g=mix(g,vec3(sharp(vP-n*off*.93).r,sharp(vP-n*off).g,sharp(vP-n*off*1.07).b),clear);
+  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.45),0.); g=g*mix(1.3,1.6,clear)/(1.+max(l,0.)*mix(uLens.w,2.,clear*clear))+vec3(.0040,.0046,.0068);
+  // light: in through the top edge and out through the bottom one, a hair of it, and a breath of it inside the round
+  float lit=dot(n,normalize(vec2(-.55,-1.))),hot=pow(max(lit,0.),2.5)*.62+pow(max(-lit,0.),4.)*.34+.03;
+  vec3 beside=soft(vP+n*26.*uK,4.2)*1.6; beside=beside/(1.+beside);
+  float hair=exp(-pow((d+.75*uK)/(.62*uK),2.)),breath=exp((d+.5*uK)/(5.*uK));
+  g+=(hair+breath*.07)*(hot*mix(vec3(1),uTint,.2)+beside*.9);
+  g*=1.-.30*exp(-pow((d+3.4*uK)/(2.2*uK),2.))*max(-lit,0.);
   g=g/(1.+max(g-.72,0.)*.85); g=pow(g,vec3(1./2.2)); float a=clamp(.5-d,0.,1.)*A; float sh=.42*A; o=vec4(g*a,a+(1.-a)*sh*step(0.,d+.5)); } `
-

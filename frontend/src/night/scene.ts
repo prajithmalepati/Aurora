@@ -31,9 +31,10 @@ export type Ground = "covers" | "wall" | "none"
 /** The large picture of a cover that did not come is asked for again after this. */
 const AGAIN_MS = 5000
 
-const LENS: RoomFrame["lens"] = [0.36, 20, 0, 2.4]
+/** see RoomFrame.lens */
+const LENS: RoomFrame["lens"] = [1.2, 24, 0.9, 10]
 /** a phone's panes are small and lie on the dim end of the ground: clearer, or they are gray cards */
-const PHONE_LENS: RoomFrame["lens"] = [1.45, 30, 0.9, 8.5]
+const PHONE_LENS: RoomFrame["lens"] = [1.6, 30, 1.9, 9]
 
 /** what people may turn down or off in the look */
 export interface Look {
@@ -344,9 +345,6 @@ const AHEAD = 5
 const IN_REACH = [-3, -2, -1, 1, 2, 3]
 /** how much larger a cover in the hand is */
 const IN_HAND = 0.08
-/** With the sky all around, how much the ground of a page climbs: so its covers reach the horizon, and are seen from
- *  further above */
-const LEAN = 0.09
 /** px between the current cover and the words under it, and above it */
 const TITLE_GAP = 6
 const HEADROOM = 24
@@ -1879,7 +1877,6 @@ export class Scene {
         uO: O,
         uStars: 0.8,
         uSheer: around ? 1 : 0,
-        uLean: around ? LEAN * view.w : 0,
         uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.look.brightness,
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,

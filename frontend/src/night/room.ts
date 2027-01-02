@@ -1,6 +1,6 @@
 /* The WebGL2 renderer. It draws one frame description and keeps nothing about the music or the songs. */
 import type { RGB } from "./palette"
-import { COLS, DEPTH, FLOOR_LAYERS, ROWS, STRIDE } from "./floor"
+import { CELL, COLS, DEPTH, FLOOR_LAYERS, ROWS, STRIDE } from "./floor"
 import * as S from "./shaders"
 
 /** A cover standing on the ground in Now Playing. */
@@ -70,8 +70,8 @@ export interface RoomFrame {
   land: RGB
   sprites: Sprite[]
   glass: GlassPane[]
-  /** how much light passes the middle of a pane, how wide its bent rim is, how much clearer than `frost` it is, and how
-   *  much bright things are held back, for the words on it */
+  /** how strongly the edge of a pane bends what lies under it, how wide that edge is (px), how much clearer than `frost`
+   *  its middle is, and how much bright things are held back, for the words on it */
   lens: [number, number, number, number]
   hor: number
   head: number
@@ -467,8 +467,17 @@ export function createRoom(
       onGround()
       gl.bindVertexArray(ground.vao)
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, floor)
-      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uRim: f.hor, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ROWS * COLS)
+      set(p.tile, { uFade: f.fieldFade, uFog: f.around ? 6500 : 1700, uMir: f.hor, uRim: f.hor, uRoll: [f.floor.roll % DEPTH, DEPTH] })
+      const [left, near] = f.floor.at
+      // in a wide window the floor ends well below the horizon: where the fog is thin the same covers lie again behind
+      // these and beside them
+      const more = f.around && W > 600
+      for (const far of more ? [1, 0] : [0]) {
+        for (const side of more ? [-1, 1, 0] : [0]) {
+          set(p.tile, { uCopy: [left + side * COLS * CELL, near - far * DEPTH] })
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ROWS * COLS)
+        }
+      }
     }
     if (f.wallFade > 0.003 && f.count) {
       before()
@@ -476,7 +485,7 @@ export function createRoom(
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
       gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.tiles, 0, f.count * 8)
-      set(p.tile, { ...f.wall, uTilt: f.tilt, uFade: f.wallFade, uLean: 0, uFog: 1e5, uCopy: [0, 0], uRoll: [0, 0] })
+      set(p.tile, { ...f.wall, uTilt: f.tilt, uFade: f.wallFade, uFog: 1e5, uCopy: [0, 0], uRoll: [0, 0] })
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count)
     }
     onGround()
@@ -534,7 +543,8 @@ export function createRoom(
     if (!glass) return
     gl.enable(gl.BLEND)
     gl.useProgram(p.gls.p)
-    set(p.gls, { uH: 1, uStart: 1, uRes: [canvas.width, canvas.height], uK: O, uWide: O / D, uTint: f.tint, uLens: f.lens })
+    bind(0, T.s.t)
+    set(p.gls, { uS: 0, uH: 1, uStart: 1, uRes: [canvas.width, canvas.height], uK: O, uWide: O / D, uTint: f.tint, uLens: f.lens })
     for (const b of f.glass) {
       set(p.gls, { uG: [b.x * O, b.y * O, b.w * O, b.h * O], uGp: [b.rx * O, b.frost, b.a, b.n], uRy: b.ry * O })
       quad()

@@ -104,8 +104,8 @@ html[data-phone] .tab-bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding-bottom: var(--safe-bottom);
-  background: color-mix(in oklab, var(--night-land) 90%, transparent);
-  box-shadow: inset 0 1px 0 var(--hair);
+  /* no edge: the ground runs on under the glass and sinks into the dark here */
+  background: linear-gradient(color-mix(in oklab, var(--night-land) 30%, transparent), color-mix(in oklab, var(--night-land) 86%, transparent) 34%);
   pointer-events: auto;
 }
 html[data-phone] .tab {
