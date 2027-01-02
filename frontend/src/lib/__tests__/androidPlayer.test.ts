@@ -120,7 +120,8 @@ describe("startAndroidPlayer", () => {
     changed()
     await settle()
     const song = expect.objectContaining({ external_id: "aB3", title: songs[0].title }) as unknown
-    expect(vi.mocked(api.post).mock.calls).toEqual([["/addons/aurora.shelf/heard", { song, started_at: 1000, listened_ms: 60_000 }]])
+    const singers = ["/addons/aurora.shelf/singers/aB3", { artist: songs[0].artist }]
+    expect(vi.mocked(api.post).mock.calls).toEqual([singers, ["/addons/aurora.shelf/heard", { song, started_at: 1000, listened_ms: 60_000 }]])
     expect(acked).toContain(11)
     expect(acked).toContain(12)
   })

@@ -21,12 +21,14 @@ import { newLoad } from "@/mix/play"
 import { playAs, useYouTubePage, useYouTubeSource, useYouTubeStore } from "@/stores/youtubeStore"
 import { shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { useSongStore, type View } from "@/stores/songStore"
+import { useLearnt } from "@/stores/soughtStore"
 import { openSettings } from "@/stores/settingsPageStore"
 import type { Song } from "@/types"
 
 export function YouTubeView() {
   const source = useYouTubeSource()
-  const { query, songs, status, fault, setQuery, load } = useYouTubePage()
+  const { query, songs: found, status, fault, setQuery, load } = useYouTubePage()
+  const songs = useLearnt(found)
   const waits = source !== null && status === "loading"
   const slow = useSlow(waits, 400)
   const playAll = (list: Song[]) => newLoad().play(list[0], list, null, undefined, 0)
@@ -69,7 +71,7 @@ export function YouTubeView() {
         ) : (
           <div data-waiting={waits || undefined}>
             {songs.map((song, at) => (
-              <FoundRow key={song.id} song={song} at={at} onPlay={() => play(song)} onUse={chooseFor && isGuest(song) ? () => void use(song, chooseFor) : undefined} />
+              <FoundRow key={song.id} song={song} at={at} onPlay={() => play(song)} onUse={chooseFor && song.external_id && song.external_id !== chooseFor.song.external_id ? () => void use(song, chooseFor) : undefined} plays={!!chooseFor?.song.external_id && song.external_id === chooseFor.song.external_id} />
             ))}
             {slow && <GraySongs />}
           </div>
@@ -102,7 +104,15 @@ function GraySongs() {
 }
 
 /** Looks as a row of the history does, with what puts the song into the library. */
-function FoundRow({ song, at, onPlay, onUse }: { song: Song; at: number; onPlay: () => void; /** it is chosen for a song of the library */ onUse?: () => void }) {
+function FoundRow({ song, at, onPlay, onUse, plays = false }: {
+  song: Song
+  at: number
+  onPlay: () => void
+  /** it is chosen for a song of the library */
+  onUse?: () => void
+  /** it is the one that plays for that song now */
+  plays?: boolean
+}) {
   const playing = usePlayerStore((s) => s.isPlaying && s.currentSong?.id === song.id)
   const adding = useYouTubeStore((s) => s.adding.has(song.id))
   const add = useYouTubeStore((s) => s.addToLibrary)
@@ -133,6 +143,7 @@ function FoundRow({ song, at, onPlay, onUse }: { song: Song; at: number; onPlay:
       <span className="hidden sm:block text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 text-right">
         {formatDuration(song.duration)}
       </span>
+      {plays && <span className="flex-none text-[13px] text-[var(--text-2)]">Plays now</span>}
       {onUse && (
         <button type="button" className="btn-sec btn-sm flex-none" aria-label={`Use this one: ${song.title}`} onClick={(e) => { e.stopPropagation(); onUse() }}>
           Use this one

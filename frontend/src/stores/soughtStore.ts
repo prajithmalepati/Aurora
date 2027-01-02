@@ -7,9 +7,16 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
 import type { Song } from "@/types"
 
-/** By the id of the song: its cover, or null where YouTube has nothing that surely is the song. */
-type Found = ReadonlyMap<number, { cover: string | null } | null>
-type Sought = Pick<Song, "id" | "artwork_url" | "missing">
+interface Fact {
+  cover: string | null
+  /** its id there, where the listener chose it */
+  id?: string
+  /** who sings it, where it was only said to be by the channel it is on */
+  artist?: string
+}
+/** By the id of the song; null where YouTube has nothing that surely is the song. */
+type Found = ReadonlyMap<number, Fact | null>
+type Sought = Pick<Song, "id" | "artwork_url" | "missing" | "external_id" | "artist">
 
 /** all that was learnt since the window opened */
 const useFound = create<{ all: Found }>(() => ({ all: new Map() }))
@@ -19,7 +26,10 @@ function now<T extends Sought>(song: T, all: Found): T {
   if (found === undefined) return song
   if (!found) return song.missing ? song : { ...song, missing: true }
   const artwork_url = found.cover ?? song.artwork_url
-  return song.missing || artwork_url !== song.artwork_url ? { ...song, artwork_url, missing: false } : song
+  const external_id = found.id ?? song.external_id
+  const artist = found.artist ?? song.artist
+  const same = !song.missing && artwork_url === song.artwork_url && external_id === song.external_id && artist === song.artist
+  return same ? song : { ...song, artwork_url, external_id, artist, missing: false }
 }
 
 function eachOf<T extends Sought>(songs: T[], all: Found): T[] {
@@ -48,7 +58,11 @@ function tellLibrary(): void {
 export function learn(all: Found, { many = false } = {}): void {
   if (!all.size) return
   if (!many && [...all].some(([id, found]) => found?.cover && found.cover !== useFound.getState().all.get(id)?.cover)) tellLibrary()
-  useFound.setState((s) => ({ all: new Map([...s.all, ...all]) }))
+  useFound.setState((s) => {
+    const known = new Map(s.all)
+    for (const [id, found] of all) known.set(id, found && { ...known.get(id), ...found, cover: found.cover ?? known.get(id)?.cover ?? null })
+    return { all: known }
+  })
   const each = <T extends Sought>(songs: T[]) => eachOf(songs, all)
   usePlayerStore.setState((s) => ({ currentSong: s.currentSong && now(s.currentSong, all), queue: each(s.queue), originalQueue: each(s.originalQueue) }))
   usePlaylistStore.setState(({ activePlaylist: open }) => ({ activePlaylist: open && { ...open, songs: each(open.songs) } }))

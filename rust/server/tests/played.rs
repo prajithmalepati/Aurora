@@ -103,6 +103,30 @@ async fn a_song_that_has_played_plays_again_without_a_connection() {
     assert_eq!(f.asked().len(), asked, "yt-dlp was not started");
 }
 
+/// What a label wrote under its video says who sings it: in the library, in the file, and to the window.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_labels_song_goes_to_its_singers_once_it_plays() {
+    let f = keeping().await;
+    let mut song = entry(&f.files, &id(0), "Boats 0", "Tide Music", 200);
+    song["description"] = json!("Song: Boats\nSingers: Mira Vale & Oro Lind\nMusic: Fen Harker");
+    f.songs(&[song]);
+    let post = async |uri: String, body: Value| {
+        let ask = Request::builder().method("POST").uri(uri).header("content-type", "application/json");
+        send(&f.app, ask.body(Body::from(body.to_string())).unwrap()).await.json()["data"].clone()
+    };
+    let singers = || post(format!("/api/addons/{ID}/singers/{}", id(0)), json!({"artist": "Tide Music"}));
+    assert_eq!(singers().await, Value::Null, "nobody is asked before it plays");
+    let saved = post(format!("/api/addons/{ID}/save"), json!({"title": "Boats", "artist": "Tide Music", "external_id": id(0)})).await;
+    assert_eq!(saved["artist"], "Tide Music");
+    assert_eq!(get(&f.app, &format!("/api/songs/{}/remote-stream", saved["id"])).await.status, StatusCode::OK);
+    until_kept(&f, 1).await;
+    assert_eq!(singers().await, json!({"artist": "Mira Vale, Oro Lind"}));
+    assert_eq!(get(&f.app, &format!("/api/songs/{}", saved["id"])).await.json()["data"]["artist"], "Mira Vale, Oro Lind");
+    assert!(files(&f)[0].to_string_lossy().contains("Mira Vale, Oro Lind - Boats"), "{:?}", files(&f));
+    let named = post(format!("/api/addons/{ID}/singers/{}", id(0)), json!({"artist": "Somebody Else"})).await;
+    assert_eq!(named, Value::Null, "another name was given to it already");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_song_of_the_library_or_a_playlist_stays() {
     let f = keeping().await;

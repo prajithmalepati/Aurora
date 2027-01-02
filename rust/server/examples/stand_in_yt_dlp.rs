@@ -101,7 +101,10 @@ fn main() -> anyhow::Result<()> {
             let (url, ext) = if wants_opus && song["opus"].is_string() { (&song["opus"], "webm") } else { (&song["url"], "m4a") };
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
             let opens = song["opens_in"].as_u64().map(|seconds| now + seconds);
-            println!("{}", json!({"url": url, "ext": ext, "live_status": "not_live", "available_at": opens}));
+            println!("{}", json!({
+                "url": url, "ext": ext, "live_status": "not_live", "available_at": opens,
+                "channel": song["channel"], "artists": song["artists"], "description": song["description"],
+            }));
         }
         None => fail("[youtube] Video unavailable. This video has been removed by the uploader"),
     }
