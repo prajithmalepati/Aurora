@@ -250,7 +250,7 @@ void main(){ float d=sd(vP),A=uGp.z; if(d>1.){ float ds=max(sd(vP-vec2(0.,7.*uK)
   float clear=smoothstep(.12,.75,k); vec3 g=vec3(0);
   if(clear<1.) g=soft(vP-n*off,uGp.y-uLens.z);
   if(clear>0.) g=mix(g,vec3(sharp(vP-n*off*.93).r,sharp(vP-n*off).g,sharp(vP-n*off*1.07).b),clear);
-  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.45),0.); g=g*mix(1.3,1.6,clear)/(1.+max(l,0.)*mix(uLens.w,2.,clear*clear))+vec3(.0040,.0046,.0068);
+  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.6),0.); g=g*mix(1.4,1.8,clear)/(1.+max(l,0.)*mix(uLens.w,2.,clear*clear))+vec3(.0022,.0027,.0045);
   // light: in through the top edge and out through the bottom one, a hair of it, and a breath of it inside the round
   float lit=dot(n,normalize(vec2(-.55,-1.))),hot=pow(max(lit,0.),2.5)*.62+pow(max(-lit,0.),4.)*.34+.03;
   vec3 beside=soft(vP+n*26.*uK,4.2)*1.6; beside=beside/(1.+beside);
