@@ -22,6 +22,17 @@ describe("look and motion settings", () => {
     expect((await store()).getState()).toMatchObject(DEFAULTS)
   })
 
+  it("have the aurora behind lists on a phone, until it is switched off", async () => {
+    stubStorage()
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} })
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 16)" })
+    const s = (await store()).getState()
+    expect(s.skyAround).toBe(true)
+    s.setSkyAround(false)
+    vi.resetModules()
+    expect((await store()).getState().skyAround).toBe(false)
+  })
+
   it("are kept", async () => {
     stubStorage()
     const s = (await store()).getState()

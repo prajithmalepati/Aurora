@@ -139,7 +139,8 @@ async function wakeTest() {
   together(after, "Tone 3")
   await sleep(3)
   together(await look("3 s later "), "Tone 3")
-  check(`songs 1 and 2 counted once each: ${after.counts}`, after.counts.join() === "1,1,0,0,0")
+  // on a slow machine the third has been heard long enough by now too
+  check(`songs 1 and 2 counted once each: ${after.counts}`, /^1,1,[01],0,0$/.test(after.counts.join()))
   check(`song 3 is played at its loudness (${after.player.volume})`, Math.abs(after.player.volume - 0.7 * 0.501) < 0.01)
   sh("cmd statusbar expand-notifications")
   await sleep(2)

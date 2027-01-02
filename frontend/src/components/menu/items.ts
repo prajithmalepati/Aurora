@@ -74,7 +74,7 @@ function groups(t: Target): Wanted[][] {
       return [
         ["play", !t.current && "next"],
         t.guest ? ["addToLibrary", t.similar && "similar"] : COLLECT,
-        t.guest ? [] : [t.similar && "similar", t.show && "show", ...places(t), "edit"],
+        t.guest ? [] : [t.similar && "similar", t.show && "show", ...places(t), "edit", t.online && "choose"],
         [t.up && "moveUp", t.down && "moveDown", !t.current && "removeFromQueue"],
         [!t.server && !t.guest && "deleteSongs"],
       ]

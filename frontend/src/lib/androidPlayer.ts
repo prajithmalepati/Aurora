@@ -1,6 +1,7 @@
 /* On a phone Android's player makes the sound and holds the list, so it goes on while the page sleeps. The window
    stays the one that knows the queue: what is pressed there goes to the player, and where the player has got to,
    and what was heard meanwhile, come back. */
+import { askSingers } from "@/lib/askSingers"
 import { adopt, planQueue, type NativeItem, type NativeState } from "@/lib/androidQueue"
 import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { fetchContinuationSongs } from "@/lib/continuation"
@@ -169,6 +170,8 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
         continue
       }
       posted.set(listen.seq, listen.listenedMs)
+      const { currentSong } = usePlayerStore.getState()
+      if (currentSong?.id === listen.songId) askSingers(currentSong)
       api.post(...report)
         .then(() => {
           playsChanged()

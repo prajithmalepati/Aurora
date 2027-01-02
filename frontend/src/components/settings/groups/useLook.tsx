@@ -1,6 +1,6 @@
 import { device, onAndroid } from "@/lib/android"
 import { useSyncExternalStore } from "react"
-import { BRIGHTNESS, useSettingsStore, type Aurora, type Pulse } from "@/stores/settingsStore"
+import { BRIGHTNESS, SKY_AROUND, useSettingsStore, type Aurora, type Pulse } from "@/stores/settingsStore"
 import { Choice, Slider, Switch } from "../controls"
 import { differs, type Setting } from "../setting"
 import { SkyChoice } from "../SkyChoice"
@@ -51,7 +51,7 @@ export function useLook(): Setting[] {
       idle: false,
       control: <Switch label="Aurora behind lists" on={s.skyAround} onChange={s.setSkyAround} />,
       press: () => s.setSkyAround(!s.skyAround),
-      ...differs(s.skyAround, false, s.setSkyAround),
+      ...differs(s.skyAround, SKY_AROUND, s.setSkyAround),
     },
     {
       id: "brightness", group: "look", section: "The sky", name: "Brightness of the sky", line: "Lists and titles stay readable at every step.", words: "aurora bright dark dim light intensity glow",

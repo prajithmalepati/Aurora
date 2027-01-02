@@ -173,6 +173,8 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
     let cell = |row: &[String], at: Option<usize>| -> String {
         restored(at.and_then(|i| row.get(i)).map(|v| v.trim()).unwrap_or_default())
     };
+    // some lists write the comma between two artists as "\,"
+    let artists = |row: &[String], at: Option<usize>| cell(row, at).replace("\\,", ",");
     let lengths: Vec<&str> = rows.iter().filter_map(|r| r.get(columns.length?)).map(|v| v.trim()).collect();
     let in_ms = columns.in_ms || looks_like_ms(&lengths);
 
@@ -183,13 +185,13 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
         let duration = length(&shown).map(|n| if in_ms && !shown.contains(':') { n / 1000.0 } else { n });
         Some(Entry {
             title,
-            artist: cell(row, columns.artist),
+            artist: artists(row, columns.artist),
             album: Some(cell(row, columns.album)).filter(|a| !a.is_empty()),
             duration,
             isrc,
             mbid: recording::mbid(&cell(row, columns.mbid)),
             facts: Facts {
-                album_artist: Some(cell(row, columns.album_artist)).filter(|a| !a.is_empty()),
+                album_artist: Some(artists(row, columns.album_artist)).filter(|a| !a.is_empty()),
                 year: year(&cell(row, columns.released)),
                 disc: cell(row, columns.disc).parse().ok().filter(|n| *n > 0),
                 track: cell(row, columns.track).parse().ok().filter(|n| *n > 0),
@@ -290,6 +292,12 @@ mod tests {
         for (date, said) in [("2011-03-04", Some(2011)), ("2011", Some(2011)), ("04.03.2011", Some(2011)), ("0000", None), ("11", None), ("", None)] {
             assert_eq!(year(date), said, "{date}");
         }
+    }
+
+    #[test]
+    fn a_comma_between_artists_may_have_a_mark_before_it() {
+        let file = "title,artist\nLow Tide,\"Mira Vale\\, Ines\\, Oro\"\n";
+        assert_eq!(read(file.as_bytes()).unwrap(), [entry("Low Tide", "Mira Vale, Ines, Oro", "", None, "")]);
     }
 
     #[test]

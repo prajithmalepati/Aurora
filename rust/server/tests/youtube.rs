@@ -463,6 +463,34 @@ async fn a_song_that_is_only_heard_is_in_the_history_and_in_no_list_until_it_is_
     assert_eq!(post(&f, &uri, wrong).await.status, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn words_chosen_for_a_song_outside_the_library_stay_with_it_and_come_along() {
+    let f = with_one_song().await;
+    let song = json!({"external_id": ONE, "title": "Paper Boats", "artist": "Mira Vale", "duration": 200});
+    let words = async || {
+        let uri = format!("/api/lyrics/outside?title=Paper%20Boats&artist=Mira%20Vale&source=addon:{ID}&external_id={ONE}");
+        get(&f.app, &uri).await.json()["data"].take()
+    };
+    assert_eq!(words().await["plain"], Value::Null);
+    let known = post(&f, &format!("/api/addons/{ID}/known"), song.clone()).await.json();
+    let id = known["data"]["id"].as_i64().unwrap();
+    assert_eq!(words().await["plain"], Value::Null, "known, and nothing chosen");
+    assert_eq!(get(&f.app, "/api/songs").await.json()["data"], json!([]));
+    assert_eq!(get(&f.app, "/api/history").await.json()["data"], json!([]));
+
+    let choice = Request::builder().method("PUT").uri(format!("/api/songs/{id}/lyrics/choice")).header("content-type", "application/json");
+    assert_eq!(send(&f.app, choice.body(Body::from(r#"{"text": "la boats"}"#)).unwrap()).await.status, StatusCode::OK);
+    assert_eq!(words().await["plain"], "la boats");
+    let shift = Request::builder().method("PUT").uri(format!("/api/songs/{id}/lyrics/shift")).header("content-type", "application/json");
+    assert_eq!(send(&f.app, shift.body(Body::from(r#"{"ms": 4000}"#)).unwrap()).await.status, StatusCode::OK);
+    assert_eq!(words().await["shift_ms"], 4000);
+    let added = post(&f, &format!("/api/addons/{ID}/save"), song).await.json();
+    assert_eq!(added["data"]["id"], id);
+    assert_eq!(get(&f.app, &format!("/api/songs/{id}/lyrics")).await.json()["data"]["plain"], "la boats");
+    let wrong = json!({"external_id": "--exec=abcd", "title": "a", "artist": "b"});
+    assert_eq!(post(&f, &format!("/api/addons/{ID}/known"), wrong).await.status, StatusCode::BAD_REQUEST);
+}
+
 /// The song of the library that the first one found is, by its id.
 async fn known_in_search(f: &Fixture) -> Value {
     search(f, "paper").await.json()["data"]["tracks"][0]["song_id"].take()

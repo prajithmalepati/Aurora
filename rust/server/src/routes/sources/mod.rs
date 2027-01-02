@@ -52,6 +52,12 @@ pub enum When {
 pub type Refusal = (StatusCode, String);
 pub type Answer<'a, T = Value> = Pin<Box<dyn Future<Output = Result<T, Refusal>> + Send + 'a>>;
 
+#[derive(Clone)]
+pub struct Singers {
+    pub channel: String,
+    pub names: Vec<String>,
+}
+
 pub trait Source: Send + Sync {
     /// As an add-on's manifest; its `id` is what songs of this source are saved under.
     fn manifest(&self) -> Value;
@@ -82,6 +88,10 @@ pub trait Source: Send + Sync {
     }
     /// What to say when an address it has just given does not work.
     fn refused(&self) -> Refusal;
+    /// Who sings a song, where its sound was asked for and the channel it is on is not the artist.
+    fn singers(&self, _id: &str) -> Option<Singers> {
+        None
+    }
     fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a>;
     /// The song that surely is the one a playlist waits for.
     fn find<'a>(&'a self, wanted: &'a ImportSong, when: When) -> Answer<'a, Outside>;

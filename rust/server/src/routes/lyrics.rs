@@ -16,7 +16,7 @@ use aurora_core::db::lyrics::{
     self as store, CachedLyrics, SongLookup, NEGATIVE_TTL_SECS, NONE_TIMED, SOURCE_NONE,
 };
 use aurora_core::db::queries::ImportSong;
-use aurora_core::db::videos::{self, Sung};
+use aurora_core::db::videos::{self, IN_TIME_S, SAME_WORDS_S, Sung};
 
 use aurora_core::home_address;
 use aurora_core::lyrics::latin::latin_lines;
@@ -116,6 +116,12 @@ impl Found {
     fn fits(&self, letters: Option<Script>) -> bool {
         let timed = self.synced.iter().flatten().map(|l| l.line.as_str());
         script::fits(&timed.chain(self.plain.as_deref()).collect::<Vec<_>>().join("\n"), letters)
+    }
+
+    fn without_times(self) -> Self {
+        let lines = || self.synced.iter().flatten().map(|l| l.line.as_str()).collect::<Vec<_>>().join("\n");
+        let plain = self.plain.clone().unwrap_or_else(lines);
+        Self { synced: None, plain: Some(plain), ..self }
     }
 
     fn in_others(self) -> Self {
@@ -408,12 +414,18 @@ async fn video_lookup(base: &str, song: &ImportSong, letters: Option<Script>) ->
     for way in ways {
         let Ok(hits) = ask(&client, base, "/api/search", &way).await else { return Online::Failed(untimed) };
         let mut hits: Vec<Value> = hits.and_then(|hits| hits.as_array().cloned()).unwrap_or_default();
-        while let Some(at) = videos::by_words(song, &hits.iter().map(sung).collect::<Vec<_>>()) {
+        while let Some(at) = videos::by_words(song, &hits.iter().map(sung).collect::<Vec<_>>(), IN_TIME_S) {
             match words_of(&hits.remove(at)) {
                 Some(found) if !found.fits(letters) => others = others.or(Some(found.in_others())),
                 Some(found) if found.synced.is_some() => return Online::Timed(found),
                 found => untimed = untimed.or(found),
             }
+        }
+        // the song on a record, without what the video has before or after it: its words, but not their times
+        while untimed.is_none()
+            && let Some(at) = videos::by_words(song, &hits.iter().map(sung).collect::<Vec<_>>(), SAME_WORDS_S)
+        {
+            untimed = words_of(&hits.remove(at)).filter(|found| found.fits(letters)).map(Found::without_times);
         }
     }
     Online::Untimed(untimed.or(others))
@@ -445,10 +457,23 @@ struct Outside {
     album: Option<String>,
     duration: Option<f64>,
     online: Option<String>,
+    source: Option<String>,
+    external_id: Option<String>,
 }
 
 /// GET /api/lyrics/outside: the words of a song from YouTube that is not in the library. It has no file to look into.
+/// What the listener chose for it stands under the id that [`super::addons::known`] gave it.
 async fn get_outside(State(state): State<Arc<AppState>>, Query(asked): Query<Outside>) -> Response {
+    let (kept, shift_ms) = match (&asked.source, &asked.external_id) {
+        (Some(source), Some(external_id)) => match store::own_words_of(&*state.conn.lock().await, source, external_id) {
+            Ok(known) => known,
+            Err(e) => return internal(e),
+        },
+        _ => (None, 0),
+    };
+    if let Some(kept) = kept {
+        return reply(from_cache(&kept), shift_ms).await;
+    }
     let song = ImportSong {
         title: asked.title,
         artist: asked.artist,
@@ -458,24 +483,24 @@ async fn get_outside(State(state): State<Arc<AppState>>, Query(asked): Query<Out
     };
 
     if asked.online.as_deref() != Some("1") {
-        return reply(None, 0).await;
+        return reply(None, shift_ms).await;
     }
     let remembered = &state.addon_state.words;
     let base = lookup_address(&state);
     let key = format!("{base}\n{}\n{}\n{:?}\n{:?}", song.title, song.artist, song.album, song.duration);
     let known = remembered.all().get(&key).cloned();
     if let Some(known) = known {
-        return reply(known, 0).await;
+        return reply(known, shift_ms).await;
     }
     let letters = script::expected([song.title.as_str(), song.album.as_deref().unwrap_or_default()], []);
     match video_lookup(&base, &song, letters).await {
         Online::Timed(found) => {
             remember(remembered, key, Some(found.clone()));
-            reply(Some(found), 0).await
+            reply(Some(found), shift_ms).await
         }
         Online::Untimed(found) => {
             remember(remembered, key, found.clone());
-            reply(found, 0).await
+            reply(found, shift_ms).await
         }
         Online::Failed(found) => reply_failed(found).await,
     }

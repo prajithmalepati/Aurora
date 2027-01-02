@@ -20,7 +20,7 @@ export function onLibraryChange(listener: () => void): () => void {
 const WRITES = new RegExp(
   `^/(${[
     "songs(?!/by-ids|/goes-with|/\\d+/(?:played|ahead|lyrics))", "tags(?!/import\\?dry_run)", "playlists(?!/look/)", "folders/playlists",
-    "watch/\\d+/scan", "addons/(?![^/]+/(?:heard|ahead))", "library/file(?!\\?look)",
+    "watch/\\d+/scan", "addons/(?![^/]+/(?:heard|known|ahead|singers))", "library/file(?!\\?look)",
   ].join("|")})`,
 )
 

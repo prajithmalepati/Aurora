@@ -59,10 +59,10 @@ it("asks the file too when the internet is slow", async () => {
 
 it("asks about a song that is not in the library with its names", async () => {
   vi.mocked(api.get).mockImplementation(() => after(100, () => words) as never)
-  h.song = { id: -7, external_id: "row:4", title: "Paper Boats & more", artist: "Mira Vale", album: "Harbor", duration: 200 }
+  h.song = { id: -7, source: "addon:yt", external_id: "row:4", title: "Paper Boats & more", artist: "Mira Vale", album: "Harbor", duration: 200 }
   useSongLyrics(-7, true)
   await vi.advanceTimersByTimeAsync(1000)
-  expect(asked()).toEqual(["/lyrics/outside?title=Paper+Boats+%26+more&artist=Mira+Vale&album=Harbor&duration=200&online=1"])
+  expect(asked()).toEqual(["/lyrics/outside?title=Paper+Boats+%26+more&artist=Mira+Vale&album=Harbor&duration=200&source=addon%3Ayt&external_id=row%3A4&online=1"])
   expect(h.state).toMatchObject({ songId: -7, lyrics: words.data })
 })
 

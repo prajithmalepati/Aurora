@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::super::addons::{AddonState, is_open};
 use super::python::Python;
 use super::yt_dlp::{Origin, YtDlp, no, out_of_date};
-use super::{Answer, Call, Refusal, Source, When};
+use super::{Answer, Call, Refusal, Singers, Source, When};
 
 /// Longer than this it is an album, a mix or a talk.
 const LONGEST_SONG: i64 = 20 * 60;
@@ -46,6 +46,7 @@ pub struct YouTube {
     files: Option<String>,
     known: OnePerQuestion<Known>,
     found: OnePerQuestion<(Result<Outside, Refusal>, Instant)>,
+    sung: Mutex<HashMap<String, Singers>>,
 }
 
 /// The last answer to each question. Whoever asks holds its place, so that others wait for the same answer.
@@ -108,7 +109,7 @@ impl YouTube {
     }
 
     fn of(program: YtDlp, files: Option<String>) -> Self {
-        Self { program, files, known: OnePerQuestion::default(), found: OnePerQuestion::default() }
+        Self { program, files, known: OnePerQuestion::default(), found: OnePerQuestion::default(), sung: Mutex::default() }
     }
 
     /// With this program in place of winget.
@@ -188,16 +189,31 @@ impl YouTube {
         answer
     }
 
+    fn remember_singers(&self, id: &str, answer: &Value) {
+        let Some(channel) = answer["channel"].as_str() else { return };
+        let known: Vec<String> = answer["artists"].as_array().into_iter().flatten().filter_map(|name| name.as_str().map(str::to_string)).collect();
+        let names = videos::singers(channel, &known, answer["description"].as_str().unwrap_or_default());
+        if names.is_empty() {
+            return;
+        }
+        let mut sung = self.sung.lock().unwrap_or_else(PoisonError::into_inner);
+        if sung.len() >= MOST_KEPT {
+            sung.clear();
+        }
+        sung.insert(id.to_string(), Singers { channel: channel.to_string(), names });
+    }
+
     async fn ask_address(&self, id: &str, opus: bool, when: When, addons: &AddonState) -> Result<Address, Refusal> {
         // at the same size Opus keeps the highs that AAC leaves out
         let formats = if opus { "bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio" } else { "bestaudio[ext=m4a]/bestaudio" };
-        let options = ["-f", formats, "--print", "%(.{url,ext,live_status,available_at})j"];
+        let options = ["-f", formats, "--print", "%(.{url,ext,live_status,available_at,channel,artists,description})j"];
         let answer = self.program.ask(&options, &format!("https://www.youtube.com/watch?v={id}"), when).await?;
         let answer: Value = serde_json::from_slice(&answer).map_err(|_| out_of_date())?;
         if answer["live_status"] == "is_live" {
             return Err(no(StatusCode::NOT_FOUND, "This is a live stream, not a song."));
         }
         let url = answer["url"].as_str().ok_or_else(out_of_date)?.to_string();
+        self.remember_singers(id, &answer);
         // it can be open well before the time yt-dlp names, or a little after it
         let opens = answer["available_at"].as_i64().unwrap_or(0) + OPENS_LATE;
         let longest = Utc::now().timestamp() + LONGEST_WAIT;
@@ -251,6 +267,10 @@ impl Source for YouTube {
 
     fn refused(&self) -> Refusal {
         out_of_date()
+    }
+
+    fn singers(&self, id: &str) -> Option<Singers> {
+        self.sung.lock().unwrap_or_else(PoisonError::into_inner).get(id).cloned()
     }
 
     fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a> {

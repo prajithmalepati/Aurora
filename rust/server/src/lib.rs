@@ -526,6 +526,14 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::post(routes::addons::heard),
         )
         .route(
+            "/api/addons/{addon_id}/known",
+            axum::routing::post(routes::addons::known),
+        )
+        .route(
+            "/api/addons/{addon_id}/singers/{external_id}",
+            axum::routing::post(routes::addons::singers),
+        )
+        .route(
             "/api/addons/{addon_id}/save",
             axum::routing::post(routes::addons::save_addon_track),
         )

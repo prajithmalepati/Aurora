@@ -177,7 +177,8 @@
   padding: 0 9px 0 13px;
   border-radius: 14px;
   color: var(--lit);
-  background: color-mix(in oklab, var(--night-key) 20%, transparent);
+  /* a dark ground of its own: the aurora behind it has the same color, and can be as bright as the words */
+  background: color-mix(in oklab, var(--night-key) 16%, rgb(8 9 13 / 0.78));
   line-height: 1.26;
   text-align: left;
   vertical-align: baseline;
@@ -565,7 +566,7 @@
     background: var(--fill);
   }
   .mix-token:hover {
-    background: color-mix(in oklab, var(--night-key) 34%, transparent);
+    background: color-mix(in oklab, var(--night-key) 28%, rgb(8 9 13 / 0.78));
   }
   .mix-token:hover svg {
     opacity: 1;
