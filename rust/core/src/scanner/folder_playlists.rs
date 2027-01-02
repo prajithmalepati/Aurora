@@ -20,11 +20,21 @@ fn folder_of(file_path: &str) -> String {
     parent.to_string_lossy().into_owned()
 }
 
-/// How many folders under `folder_path` directly hold audio files. Reads no file.
-pub fn count_song_folders(folder_path: &str) -> Result<usize> {
+/// The folders under a folder that directly hold audio files.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct SongFolders {
+    pub folders: usize,
+    /// Those that lie in a folder of their own there, as an album lies in its artist's.
+    pub nested: usize,
+}
+
+/// Reads no file.
+pub fn count_song_folders(folder_path: &str) -> Result<SongFolders> {
     let files = super::db::walk_audio_files(folder_path)?;
     let folders: HashSet<_> = files.iter().filter_map(|f| f.parent()).collect();
-    Ok(folders.len())
+    let root = Path::new(folder_path).components().count();
+    let nested = folders.iter().filter(|f| f.components().count() > root + 1).count();
+    Ok(SongFolders { folders: folders.len(), nested })
 }
 
 /// A file in a folder and the song it stands for.

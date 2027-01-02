@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { onAndroid } from "@/lib/android"
 import { FLAT, toEqualizer, type Equalizer } from "@/lib/equalizer"
 import { toKeys, type ChangedKeys } from "@/lib/shortcuts"
 import { store, stored } from "@/lib/storage"
@@ -9,6 +10,9 @@ export type LightShow = "full" | "calm" | "off"
 /** what the northern lights look like */
 export type Aurora = "ribbons" | "silk" | "curtains"
 export type Pulse = "off" | "soft" | "strong"
+
+/** "Aurora behind lists" until it is changed. On a phone the covers that stand on the ground are too wide for the screen. */
+export const SKY_AROUND = onAndroid
 
 /** percent of the aurora's own brightness */
 export const BRIGHTNESS = { min: 25, max: 150 }
@@ -139,7 +143,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const raw = load<string>("aurora-sky-kind", "ribbons")
     return raw === "silk" || raw === "curtains" ? raw : "ribbons"
   })(),
-  skyAround: load<boolean>("aurora-sky-around", false) === true,
+  skyAround: load<boolean>("aurora-sky-around", SKY_AROUND) === true,
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
   dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
 

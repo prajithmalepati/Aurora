@@ -3,8 +3,9 @@ import { create } from "zustand"
 import { stage } from "@/night/appStage"
 import { nameCovers } from "@/night/covers"
 import { loadIndex, type LibraryIndex } from "./index"
-import { emptyState, prune, rowOf, type MixState } from "./model"
+import { emptyState, prune, type MixState } from "./model"
 import { libraryVersion } from "./stale"
+import { coverNameOf } from "./wall"
 
 interface MixStore {
   index: LibraryIndex | null
@@ -50,10 +51,7 @@ export const useMix = create<MixStore>()((set, get) => ({
     set({ loading: true, failed: false })
     try {
       const index = await loadIndex()
-      nameCovers((id) => {
-        const row = rowOf(index, id)
-        return row < 0 ? undefined : index.coverKey[index.coverOf[row]]
-      })
+      nameCovers((id) => coverNameOf(index, id))
       set({ index, version, loading: false, state: prune(get().state, index) })
       stage.renamed()
       const now = performance.now()

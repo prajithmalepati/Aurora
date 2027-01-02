@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use rusqlite::Connection;
 
-use super::{count_song_folders, make_folder_playlists};
+use super::{SongFolders, count_song_folders, make_folder_playlists};
 use crate::scanner::db::{ImportOptions, create_minimal_wav, import_scanned_songs_opts};
 
 struct Library {
@@ -103,7 +103,8 @@ impl Library {
 fn every_folder_that_holds_songs_becomes_a_playlist() {
     let lib = Library::new(&["top.wav", "A/b.wav", "A/a.wav", "B/C/c.wav"]);
     std::fs::create_dir_all(lib.music().join("empty")).unwrap();
-    assert_eq!(count_song_folders(lib.music().to_str().unwrap()).unwrap(), 3);
+    // "Music" and "A" lie at the top, "C" in "B"
+    assert_eq!(count_song_folders(lib.music().to_str().unwrap()).unwrap(), SongFolders { folders: 3, nested: 1 });
 
     assert_eq!(lib.scan_as(None, true), 3);
 

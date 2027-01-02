@@ -192,6 +192,24 @@ pub fn forget_found(conn: &Connection, song: i64) -> Result<()> {
     Ok(())
 }
 
+/// Songs that are only said to be by the channel they were found on are by those who sing them. What was typed stays. The
+/// ids of the songs that changed.
+pub fn by_singers(conn: &Connection, source: &str, id: &str, channel: &str, singers: &[String]) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, artist FROM songs WHERE source = 'addon:' || ?1 AND external_id = ?2 \
+         AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.artist') END IS NULL",
+    )?;
+    let songs = stmt.query_map([source, id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    let songs: Vec<i64> = songs.into_iter().filter(|(_, artist)| super::videos::by_channel(channel, artist)).map(|(id, _)| id).collect();
+    for song in &songs {
+        conn.execute(
+            "UPDATE songs SET artist = ?2, artists = ?3, updated_at = ?4 WHERE id = ?1",
+            params![song, singers.join(", "), serde_json::to_string(singers)?, chrono_now()],
+        )?;
+    }
+    Ok(songs)
+}
+
 /// The listener's own choice for a song. False when it is none of `source`.
 pub fn choose(conn: &Connection, source: &str, song: i64, Outside { id, cover }: &Outside) -> Result<bool> {
     let tx = crate::db::write_tx(conn)?;
@@ -310,6 +328,23 @@ mod tests {
 
     fn id_of(conn: &Connection, title: &str) -> i64 {
         conn.query_row("SELECT id FROM songs WHERE title = ?1", [title], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_song_said_to_be_by_a_channel_goes_to_its_singers_unless_somebody_typed_the_artist() {
+        let conn = library(true);
+        for (id, artist, edits) in [(1, "Tide Music", None), (2, "Mira Vale", None), (3, "Tide Music", Some(r#"{"artist":"Ash"}"#))] {
+            conn.execute(
+                "INSERT INTO songs (id, title, artist, source, external_id, user_edits, created_at, updated_at) VALUES (?1, 'T', ?2, 'addon:s', 'one', ?3, 'x', 'x')",
+                params![id, artist, edits],
+            )
+            .unwrap();
+        }
+        let singers = ["Ines".to_string(), "Oro Lind".to_string()];
+        assert_eq!(by_singers(&conn, "s", "one", "Tide Music", &singers).unwrap(), [1]);
+        assert_eq!(text(&conn, "SELECT group_concat(artist, ' | ') FROM songs"), "Ines, Oro Lind | Mira Vale | Tide Music");
+        assert_eq!(text(&conn, "SELECT artists FROM songs WHERE id = 1"), r#"["Ines","Oro Lind"]"#);
+        assert!(by_singers(&conn, "s", "one", "Tide Music", &singers).unwrap().is_empty());
     }
 
     #[test]

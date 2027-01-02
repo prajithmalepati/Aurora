@@ -173,7 +173,7 @@
 
 /* ---------- the light show: three small skies ---------- */
 .skies { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.sky { position: relative; display: grid; cursor: pointer; }
+.sky { position: relative; display: grid; align-content: start; cursor: pointer; }
 .sky-picture {
   position: relative;
   display: block;
@@ -251,7 +251,10 @@
 @media (max-width: 640px) {
   .set-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .set-row[data-press] { grid-template-columns: minmax(0, 1fr) auto; }
+  /* a switch keeps its place at the right of its name */
+  .set-row:has(> .set-side > .switch) { grid-template-columns: minmax(0, 1fr) auto; }
   .set-side { justify-content: flex-start; }
+  .set-side:empty { display: none; }
   .skies { gap: 10px; }
   .curves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

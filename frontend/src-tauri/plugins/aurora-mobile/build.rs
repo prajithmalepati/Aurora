@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "bars",
     "leave",
     "music_access",
+    "app_settings",
     "music_folders",
     "player_set",
     "player_state",

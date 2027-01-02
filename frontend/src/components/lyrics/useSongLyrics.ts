@@ -22,6 +22,11 @@ function placeOf(song: Song): string {
   const names = new URLSearchParams({ title: song.title, artist: song.artist })
   if (song.album) names.set("album", song.album)
   if (song.duration) names.set("duration", String(song.duration))
+  // what the listener chose for it is kept under these
+  if (song.external_id) {
+    names.set("source", song.source)
+    names.set("external_id", song.external_id)
+  }
   return `/lyrics/outside?${names}`
 }
 
@@ -39,7 +44,8 @@ export function useSongLyrics(songId: number | undefined, open: boolean) {
   useEffect(() => {
     if (!open || songId === undefined) return
     let current = true
-    const ask = (lookUp: boolean) => api.get<{ data: Lyrics }>(`${place}${lookUp ? `${place.includes("?") ? "&" : "?"}online=1` : ""}`)
+    const gone = new AbortController()
+    const ask = (lookUp: boolean) => api.get<{ data: Lyrics }>(`${place}${lookUp ? `${place.includes("?") ? "&" : "?"}online=1` : ""}`, gone.signal)
     // the words in the file do not wait for a slow answer from the internet
     const early = online
       ? setTimeout(() => {
@@ -61,6 +67,7 @@ export function useSongLyrics(songId: number | undefined, open: boolean) {
     )
     return () => {
       current = false
+      gone.abort()
       clearTimeout(early)
     }
   }, [songId, open, online, words, place, revision])

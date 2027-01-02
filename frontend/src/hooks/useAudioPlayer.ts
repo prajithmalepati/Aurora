@@ -18,6 +18,7 @@ import { onAndroid } from "@/lib/android"
 import { useAndroidPlayer } from "@/hooks/useAndroidPlayer"
 import { serverFault, sourceFault } from "@/lib/serverFault"
 import { askAhead } from "@/lib/askAhead"
+import { askSingers } from "@/lib/askSingers"
 
 import { heardFrom } from "@/lib/shellMedia"
 import { comesWithAurora, sourceName, sourceOf, streamUrl } from "@/lib/songSource"
@@ -736,6 +737,7 @@ function useWindowPlayer() {
             if (seekSec >= SETTLED_S) askAhead(songAfter(player), { next: true })
             // it sounds, so it is found and its cover known
             if (player.currentSong && !player.currentSong.artwork_url) askAhead(player.currentSong)
+            if (seekSec >= SETTLED_S) askSingers(player.currentSong)
           }
           // Pre-buffer next song when within 5 seconds of end (B4 fix)
           preloadNextIfNeeded(seekSec)
@@ -1120,10 +1122,10 @@ function useWindowPlayer() {
 
           // Howler trap: on an already-loaded engine (promoted preload), play()
           // holds _playLock until the html5 play() promise resolves. volume()/
-          // fade() calls made during the lock are pushed onto Howler's action
-          // queue with no event that ever releases them — the song plays at
-          // volume 0 forever. So: set volume BEFORE play(), and start fades on
-          // the engine's play event (emitted after the lock clears).
+          // fade() calls made during the lock wait in Howler's action queue
+          // until the song has begun (workOff), and are heard as one jump. So:
+          // set volume BEFORE play(), and start fades on the engine's play
+          // event (emitted after the lock clears).
 
           if (curve === 'overlap') {
             // Overlap: play both at full volume for the duration, then taper the

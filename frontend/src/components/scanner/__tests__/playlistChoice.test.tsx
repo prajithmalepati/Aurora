@@ -12,12 +12,17 @@ describe("playlistMode", () => {
     [50, "folders"],
     [51, "none"],
   ] as const)("with %s folders starts at %s", (folders, mode) => {
-    expect(playlistMode(null, folders)).toBe(mode)
+    expect(playlistMode(null, folders === null ? null : { folders, nested: 0 })).toBe(mode)
+  })
+
+  it("makes no playlists of albums that lie in their artists' folders", () => {
+    expect(playlistMode(null, { folders: 39, nested: 38 })).toBe("none")
+    expect(playlistMode(null, { folders: 10, nested: 5 })).toBe("folders")
   })
 
   it("keeps what was chosen", () => {
-    expect(playlistMode("none", 5)).toBe("none")
-    expect(playlistMode("folders", 200)).toBe("folders")
+    expect(playlistMode("none", { folders: 5, nested: 0 })).toBe("none")
+    expect(playlistMode("folders", { folders: 200, nested: 200 })).toBe("folders")
   })
 })
 

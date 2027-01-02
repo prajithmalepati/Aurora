@@ -13,7 +13,7 @@ export type StageScene = Pick<
   | "gpu" | "setCovers" | "setFloor" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
   | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPointer" | "setPress"
   | "wake" | "redraw" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
-  | "setHeld" | "placeAt" | "layers"
+  | "setHeld" | "placeAt" | "layers" | "stride" | "push" | "unpush"
 >
 
 export type GlassKey = GlassBox["key"]
@@ -197,6 +197,18 @@ export class Stage {
     if (!held || !this.grip) return this.scene?.setHeld(null)
     const { x, y, size, place } = this.grip
     this.scene?.setHeld({ index: held.to, place, x, y, size })
+  }
+
+  stride(): number {
+    return this.scene?.stride() ?? 0
+  }
+
+  push(along: number, down: number): void {
+    this.scene?.push(along, down)
+  }
+
+  unpush(speed: number): void {
+    this.scene?.unpush(speed)
   }
 
   setPlaying(playing: boolean): void {

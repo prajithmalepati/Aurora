@@ -1,6 +1,7 @@
 /* The four places of a phone, at the bottom: Library, Mix, Search, Settings. */
 import { Library, Search, Settings, SlidersHorizontal, type LucideIcon } from "lucide-react"
 import { flushSync } from "react-dom"
+import { scroller } from "@/components/layout/useShownView"
 import { showCovers } from "@/mix/showCovers"
 import { usePhoneStore } from "@/stores/phoneStore"
 import { useSongStore } from "@/stores/songStore"
@@ -23,6 +24,14 @@ function Tab({ icon: Icon, label, current, onPress, dot }: { icon: LucideIcon; l
   )
 }
 
+/** A search begins at the top, however far All Songs was scrolled. */
+function goSearch() {
+  useSongStore.setState((s) => ({ scrollPositions: { ...s.scrollPositions, "all-songs": 0 } }))
+  // at once, so that the field is there while the press still counts and the keyboard may open
+  flushSync(() => go({ kind: "all-songs" }, true))
+  scroller()?.scrollTo(0, 0)
+}
+
 export function TabBar() {
   const kind = useSongStore((s) => s.view.kind)
   const { library, searching } = usePhoneStore()
@@ -41,8 +50,7 @@ export function TabBar() {
           go({ kind: "filter" })
         }}
       />
-      {/* at once, so that the field is there while the press still counts and the keyboard may open */}
-      <Tab icon={Search} label="Search" current={here === "search"} onPress={() => flushSync(() => go({ kind: "all-songs" }, true))} />
+      <Tab icon={Search} label="Search" current={here === "search"} onPress={goSearch} />
       <Tab
         icon={Settings}
         label="Settings"

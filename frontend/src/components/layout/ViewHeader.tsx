@@ -121,6 +121,8 @@ export function ViewHeader({ shelf: given, pending, roomy, title, count, above, 
 type Parts = Omit<ViewHeaderProps, "title">
 
 function PlayButtons({ onPlay, onShuffle, playLabel = "Play", shuffleLabel = "Shuffle", disabled, busy, pending, search }: Parts) {
+  // the page of a phone that is only a search never has any
+  if (search?.focus) return null
   // songs on their way, or a search that finds none: the title stays where it is
   if (!onPlay && !onShuffle && !pending && !search?.value) return null
   const button = (name: string, look: string, sign: ReactNode, press?: () => void) => (

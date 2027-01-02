@@ -3,7 +3,7 @@
 import { fakeYouTube } from "./fakeYouTube.mjs"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { createServer } from "node:http"
+import { createServer, request } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { crc32 } from "node:zlib"
@@ -1770,6 +1770,8 @@ async function ownLyrics({ page, lib }) {
   const { data: list } = await apiCall("POST", "/playlists", { name: "Telugu evenings", color: "#a78bfa" })
   await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: song.id })
   const lookup = (on) => page.evaluate((on) => window.__auroraTest.settings.getState().setLyricsOnlineLookup(on), on)
+  // a scenario before this one may have found words for it
+  await apiCall("DELETE", `/songs/${song.id}/lyrics/choice`)
   const words = page.locator(".sky-lyrics")
   const press = (name) => words.getByRole("button", { name, exact: true }).click()
   const dialog = page.getByRole("dialog", { name: /^Lyrics for / })
@@ -3012,6 +3014,7 @@ async function cloudStorage({ page }) {
     await net.send("Network.setCacheDisabled", { cacheDisabled: true })
     const passedBefore = fake.state.passedOn
     await setCrossfade(page, 0)
+    await setRepeat(page, "none")
     await playQueue(page, [first, second])
     await sleep(2500)
     const one = await readState(page)
@@ -4796,6 +4799,10 @@ async function phoneTouch({ lib }) {
     }
     check("phone: no page is wider than the screen", wide.every((w) => w <= 412), wide.join())
 
+    await tab("Search")
+    await page.locator(".view-search input").fill("tone")
+    await library("All Songs")
+    check("phone: All Songs ends the search", (await page.locator(".shelf-title h1").textContent()) === "All Songs" && !(await page.locator(".view-search").count()))
     await library("Folders")
     await page.locator(".folder-tree button[title]").first().tap()
     const box = await page.getByRole("switch", { name: "Include subfolders" }).boundingBox()
@@ -4810,6 +4817,32 @@ async function phoneTouch({ lib }) {
 
     await playQueue(page, songs)
     await page.getByRole("button", { name: "Open Now Playing" }).first().tap()
+    await page.getByRole("button", { name: "Open lyrics" }).waitFor()
+    await sleep(900)
+    const touch = await page.context().newCDPSession(page)
+    const swipe = async (dx, dy) => {
+      const at = (part) => [{ x: 206 + dx * part, y: 380 + dy * part }]
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) })
+      for (let i = 1; i <= 8; i++) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i / 8) }).then(() => sleep(16))
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await sleep(900)
+      return page.evaluate(() => { const p = window.__auroraTest.player.getState(); return `${p.queueIndex} of ${p.queue.map((s) => s.id).join()}` })
+    }
+    const ids = songs.map((s) => s.id).join()
+    check("phone: a swipe to the left plays the next song and moves none", (await swipe(-180, 0)) === `1 of ${ids}`)
+    check("phone: a swipe to the right plays the one before", (await swipe(180, 0)) === `0 of ${ids}`)
+    check("phone: at the start of the queue it stays", (await swipe(180, 0)) === `0 of ${ids}`)
+    const back = page.getByRole("button", { name: "Back", exact: true })
+    await swipe(0, 260)
+    check("phone: a swipe down closes the song page", !(await back.isVisible()))
+    await playQueue(page, songs.map((s) => ({ ...s, title: "The Lighthouse Keeper Counts Every Boat That Never Comes Home", artist: "The Wandering Orchestra of the Lower Northern Provinces", album: "Songs for a Very Long Winter Evening Beside the Harbor" })))
+    await page.getByRole("button", { name: "Open Now Playing" }).first().tap()
+    await sleep(900)
+    const dots = await page.locator(".night-title .more").boundingBox()
+    check("phone: beside the longest name its menu is on the screen", dots.x + dots.width <= 412, JSON.stringify(dots))
+    const [next, title] = await page.evaluate(() => ['.night-queued[data-away="1"] .night-caption', ".night-title"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()))
+    check("phone: the longest name leaves what comes next readable", title.top >= next.bottom, `${title.top} under ${next.bottom}`)
+    await playQueue(page, songs)
     await page.getByRole("button", { name: "Open lyrics" }).tap()
     await sleep(900)
     const under = await page.locator(".night-queued:not([hidden])").evaluateAll((els) => els.map((el) => {
@@ -4946,8 +4979,11 @@ async function youTube({ page }) {
     await main.getByText("Search YouTube for a song or an artist.").waitFor()
     check("youtube: yt-dlp is not started before something is searched for", youtube.asked().length === 0, youtube.asked().join())
     await shot(page, "03-empty")
-    await main.getByRole("button", { name: "Find some" }).click()
-    await main.getByText("Play a few songs first").waitFor()
+    // where no scenario before this one has played anything
+    if (!(await apiCall("GET", "/history")).data.length) {
+      await main.getByRole("button", { name: "Find some" }).click()
+      await main.getByText("Play a few songs first").waitFor()
+    }
     const song = { external_id: youtube.id(1), title: "Paper Lanterns Tide", artist: "Mira Vale", duration: 30 }
     await apiCall("POST", "/addons/aurora.youtube/heard", { song, started_at: Math.floor(Date.now() / 1000) - 600, listened_ms: 30_000 })
     await main.getByRole("button", { name: "Find some" }).click()
@@ -5191,9 +5227,12 @@ async function keepPlayed({ page }) {
     await row("Second Floor").getByRole("img", { name: "Kept on this computer" }).waitFor()
     const words = await page.locator("[data-scroll-main] header").innerText()
     check("keep-played: without yt-dlp the kept song stays, and the other is gray", words.includes("2 songs") && (await row("Salt on the Window").evaluate((el) => getComputedStyle(el).opacity)) < 0.9, words)
-    const before = youtube.state.heard.length
+    // the server may still hold a song of the scenario before this one
+    const of = youtube.state.heard[0]
+    const asked = () => youtube.state.heard.filter((song) => song === of).length
+    const before = asked()
     await row("Second Floor").click()
-    check("keep-played: without yt-dlp it plays, and nobody is asked for it", await plays("Second Floor") && youtube.state.heard.length === before, `${youtube.state.heard.slice(0, before)} then ${youtube.state.heard.slice(before)}`)
+    check("keep-played: without yt-dlp it plays, and nobody is asked for it", await plays("Second Floor") && asked() === before, `${youtube.state.heard}, ${before} of them for it before`)
     check("keep-played: with its cover", await row("Second Floor").locator("img").evaluate((img) => img.complete && img.naturalWidth > 0))
     await shot(page, "17-kept-row")
     await stop()
@@ -5433,6 +5472,57 @@ async function findAll({ page }) {
   }
 }
 
+/** Every sound the window makes now: how loud, and whether its place moves. */
+const sounds = (page) => page.evaluate(() => (window.Howler?._howls ?? []).flatMap((howl) => howl._sounds
+  .filter((sound) => sound._node && !sound._node.paused)
+  .map(({ _node: node }) => ({ volume: node.volume, muted: node.muted, at: node.currentTime, waits: howl._queue.length }))))
+
+/** The next song is ready, but the place it begins at is not, and comes only after the fade: it is heard all the same. */
+async function lateStart({ page: first, lib }) {
+  const line = createServer((req, res) => {
+    const from = Number(/bytes=(\d+)/.exec(req.headers.range ?? "")?.[1] ?? 0)
+    const asked = request(API + req.url, { method: req.method, headers: { ...req.headers, host: new URL(API).host } }, async (answer) => {
+      res.writeHead(answer.statusCode, answer.headers)
+      const sound = /\/stream/.test(req.url)
+      if (sound && from > 0) await sleep(2500)
+      try {
+        for await (const chunk of answer) {
+          res.write(chunk)
+          if (sound && !from) await sleep(120)
+        }
+        res.end()
+      } catch { /* the window wants no more of it */ }
+    })
+    asked.on("error", () => res.destroy())
+    res.on("close", () => asked.destroy())
+    req.pipe(asked)
+  })
+  await new Promise((done, fail) => line.once("error", fail).listen(8014, "127.0.0.1", done))
+  // a window of its own: what it is told at its start holds for good
+  const page = await first.context().browser().newPage()
+  try {
+    await page.addInitScript((address) => { window.__AURORA_BASE_URL__ = address; localStorage.setItem("aurora-welcome-dismissed", "1") }, "http://127.0.0.1:8014")
+    await page.goto(first.url())
+    await page.waitForFunction(() => window.__auroraTest !== undefined)
+    await page.evaluate(() => window.__auroraTest.settings.setState({ respectTrims: true }))
+    for (const [i, curve] of ["equalpower", "linear", "lagged", "overlap"].entries()) {
+      await setCrossfade(page, 2, curve)
+      await page.evaluate(() => window.__auroraTest.player.getState().setVolume(0.8))
+      await playQueue(page, [lib.get("len_20s.flac"), { ...lib.get("len_300s.flac"), start_time_ms: 250_000 + i * 1000 }])
+      await page.waitForFunction(() => window.__auroraTest.player.getState().queueIndex === 1, null, { timeout: 40_000 })
+      await page.waitForFunction(() => (window.Howler?._howls ?? []).some((h) => h._sounds.some((x) => x._node && !x._node.paused && x._node.currentTime > 250.3)), null, { timeout: 30_000 })
+      await sleep(2000)
+      const now = await sounds(page)
+      check(`late start, ${curve}: the next song is heard`, now.length === 1 && now[0].volume > 0.7 && now[0].at > 251, JSON.stringify(now))
+      await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    }
+  } finally {
+    await page.close()
+    line.close()
+    line.closeAllConnections()
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -5518,11 +5608,12 @@ const SCENARIOS = {
   "keep-played": keepPlayed,
   "online-sound": onlineSound,
   "find-all": findAll,
+  "late-start": lateStart,
 }
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
 const SECONDS = {
-  "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
+  "own-server": 71, "late-start": 75, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
   "youtube": 50, "online-sound": 45, "brought-in": 25, "keep-played": 15, "find-all": 35, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "own-lyrics": 12, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,

@@ -54,11 +54,12 @@ beforeEach(() => {
   online.onLine = true
   libraryChanged()
   answers = { "q=songs": () => [track("one"), track("two"), track("three")] }
-  api.get.mockImplementation(async (path: string) => {
+  api.get.mockImplementation(async (path: string, signal?: AbortSignal) => {
     if (!path.startsWith("/addons/")) return { data: [], meta: { total: 0 } }
     const answer = Object.entries(answers).filter(([part]) => path.endsWith(part)).at(-1)
     if (!answer) throw new Error("no answer")
-    return { data: { tracks: await answer[1]() } }
+    const letGo = new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))))
+    return { data: { tracks: await Promise.race([answer[1](), letGo]) } }
   })
   useAddonStore.setState({ addons: [youtube] })
   useYouTubeStore.getState().setQuery("")
@@ -177,6 +178,22 @@ describe("the page YouTube", () => {
     expect(page.text()).not.toContain("Use this one")
   })
 
+  it("lets a song be chosen again: also one that is in the library by now, and not the one that plays for it already", async () => {
+    const song = { ...saved(7, "Paper Boats"), external_id: "one" }
+    useSongStore.setState({ songs: [song], view: { kind: "playlist", playlistId: 3 } })
+    usePlayerStore.setState({ currentSong: song, queue: [song], queueIndex: 0, songStarts: 4, seek: 50 })
+    answers["q=Paper+Boats+A+Maker"] = () => [track("one"), track("two", { song_id: 9 })]
+    api.post.mockResolvedValue({ data: [{ ...saved(9, "Boats, heard before"), external_id: "two" }] })
+    chooseOnYouTube(song)
+    const page = await open("")
+    expect(page.text()).toContain("Plays now")
+    await page.press("Use this one: Boats, heard before")
+    expect(api.put).toHaveBeenCalledWith("/songs/7/outside", { addon_id: "aurora.youtube", id: "two", cover: null })
+    expect(useSongStore.getState().songs[0].external_id).toBe("two")
+    const { songStarts, seek } = usePlayerStore.getState()
+    expect([songStarts, seek]).toEqual([5, 0])
+  })
+
   it("gives up on a source that never answers", async () => {
     answers["q=songs"] = () => new Promise(() => {})
     const page = await open()
@@ -184,6 +201,19 @@ describe("the page YouTube", () => {
     expect(page.text()).not.toContain("cannot be reached")
     await wait(2_000)
     expect(page.text()).toContain("YouTube cannot be reached.")
+  })
+
+  it("lets go of a search nobody waits for any more", async () => {
+    answers["q=songs"] = () => new Promise(() => {})
+    const page = await open()
+    const on = () => api.get.mock.calls.filter(([, signal]) => signal && !(signal as AbortSignal).aborted).length
+    expect(on()).toBe(1)
+    answers["q=boats"] = () => new Promise(() => {})
+    await type(page, "boats")
+    await wait(500)
+    expect([asked().length, on()]).toEqual([2, 1])
+    await type(page, "")
+    expect(on()).toBe(0)
   })
 
   it("adds a song to the library, here and in the queue, but leaves the one that plays alone", async () => {

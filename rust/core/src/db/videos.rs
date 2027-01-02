@@ -1,6 +1,10 @@
 //! Which of the videos a search found is surely the song a line means. A title there is written in parts, "Paper Boats
 //! Video Song | Harbor | Mira Vale, Oro Lind", in any order and with words that only say what sort of video it is.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 use super::matching::{albums_of, apart, artist_keys, is_live, letters_only, loose, strict, without_film};
 use super::queries::ImportSong;
 
@@ -107,6 +111,52 @@ fn is_channel_of(channel: &str, name: &str) -> bool {
     let (channel, name) = (bare(channel.strip_suffix(TOPIC).unwrap_or(channel)), bare(name));
     let short = ["vevo", "official"].iter().find_map(|end| channel.strip_suffix(end)).unwrap_or(&channel);
     !name.is_empty() && (channel == name || short == name)
+}
+
+/// "Sung By: Mira Vale, Oro Lind, Music By: Ash" and "Singers - Mira Vale & Oro Lind" in what a label writes under its video.
+static SUNG_BY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)(?:^|[|,.•]|\s{2})\W{0,4}(?:sung by|(?:playback )?singers?(?: names?| by)?|singer\(s\)|vocals?(?: by)?|vocalists?)\s*(?:[:\-–—]+|:-)\s*(.+)$")
+        .expect("a fixed pattern")
+});
+/// The next of these, as "Music By:" or "Lyrics :", with what stands between it and the names before.
+static NEXT_CREDIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[,.;|•]|\s)\s*[^,.;|•:]{2,30}:").expect("a fixed pattern"));
+const MOST_SINGERS: usize = 8;
+const LONGEST_NAME: usize = 40;
+
+/// The names in a credit, or none when it says something else.
+fn credited(text: &str) -> Vec<String> {
+    let text = text.split(['|', '•', '#', '\u{266a}']).next().unwrap_or_default();
+    // "Mira Vale, Music By: Ash": what stands before the next credit, without its own words
+    let text = NEXT_CREDIT.find(text).map_or(text, |next| &text[..next.start()]);
+    let text = [" and ", " And ", " & "].iter().fold(text.to_string(), |text, word| text.replace(word, ", "));
+    let names: Vec<String> = crate::scanner::artists::credit(text.trim().trim_end_matches(['.', ',', ';'])).each;
+    let is_name = |name: &String| {
+        name.chars().count() <= LONGEST_NAME && name.chars().any(char::is_alphabetic) && !name.contains("://") && !name.contains('@')
+    };
+    if names.len() <= MOST_SINGERS && names.iter().all(is_name) { names } else { Vec::new() }
+}
+
+/// Who sings a video: as YouTube itself has it, or as a label wrote under it. Empty where that is not known, and where it
+/// says no more than the channel.
+pub fn singers(channel: &str, known: &[String], about: &str) -> Vec<String> {
+    // "Tide Music - Telugu" is Tide Music
+    let label = channel.split(" - ").next().unwrap_or(channel);
+    let own = |names: &[String]| names.iter().any(|name| is_channel_of(channel, name) || is_channel_of(label, name));
+    if !known.is_empty() {
+        return if known.len() == 1 && own(known) { Vec::new() } else { known.to_vec() };
+    }
+    if channel.ends_with(TOPIC) {
+        return Vec::new();
+    }
+    let mut lines = SUNG_BY.captures_iter(about).map(|line| credited(&line[1])).filter(|names| !names.is_empty());
+    let first = lines.next().unwrap_or_default();
+    // several songs in one video
+    if own(&first) || lines.any(|names| names != first) { Vec::new() } else { first }
+}
+
+/// Whether a song is only said to be by the channel it was found on.
+pub fn by_channel(channel: &str, artist: &str) -> bool {
+    is_channel_of(channel, artist) || artist == crate::scanner::artists::credit(channel).shown
 }
 
 /// What a line asks for.
@@ -357,7 +407,9 @@ pub struct Sung<'a> {
 }
 
 /// Seconds between a song and words that are to follow it.
-const IN_TIME_S: f64 = 2.0;
+pub const IN_TIME_S: f64 = 2.0;
+/// A video has an opening or an end that the song has not: farther apart they are two versions.
+pub const SAME_WORDS_S: f64 = 15.0;
 
 /// What a song from YouTube is called without what is only said of the video: its title, and its film or whoever sings.
 /// `line` has the names a playlist gave it, or the title of the video with its channel as the artist.
@@ -379,8 +431,9 @@ pub fn lyric_names(line: &ImportSong) -> Option<(String, String)> {
     Some((names.next()?, film.or_else(|| names.next()).or(artist)?))
 }
 
-/// The one of `found` that surely has the words of this song, its names as in [`lyric_names`].
-pub fn by_words(line: &ImportSong, found: &[Sung]) -> Option<usize> {
+/// The one of `found` that surely has the words of this song, its names as in [`lyric_names`] and its length no more
+/// than `apart_s` from the song's.
+pub fn by_words(line: &ImportSong, found: &[Sung], apart_s: f64) -> Option<usize> {
     let wanted = Wanted::of(line);
     let written: Vec<String> = found.iter().map(|s| format!("{} | {} | {}", s.title, s.album, s.artist)).collect();
     let videos: Vec<Video> = found
@@ -388,7 +441,7 @@ pub fn by_words(line: &ImportSong, found: &[Sung]) -> Option<usize> {
         .zip(&written)
         .map(|(s, title)| Video { title, channel: s.artist, seconds: s.seconds, official: true })
         .collect();
-    let near = |video: &Video| apart(wanted.seconds, Some(video.seconds)).is_some_and(|s| s <= IN_TIME_S);
+    let near = |video: &Video| apart(wanted.seconds, Some(video.seconds)).is_some_and(|s| s <= apart_s);
     let direct = wanted.best(&videos, |video| wanted.fits(video).filter(|_| near(video)));
     // the title of a video names the song somewhere in it
     direct.or_else(|| {
@@ -574,6 +627,35 @@ mod tests {
     }
 
     #[test]
+    fn a_labels_video_is_by_those_who_sing_it() {
+        let sung = |about: &str| singers("Tide Music - Telugu", &[], about).join("; ");
+        for (about, names) in [
+            (r#"Tide Presents "Paper Boats" From "Harbor". Starring By: Ash,Moss, Sung By: Mira Vale, Music By: Oro Lind, Lyrics By: Fen."#, "Mira Vale"),
+            ("Song: Paper Boats\nSingers: Mira Vale, Ines & Oro Lind\nMusic: Fen Harker", "Mira Vale; Ines; Oro Lind"),
+            ("♪ Singer - Mira Vale\n♪ Music - Fen", "Mira Vale"),
+            ("Singer(s): Mira Vale and Ines | Music: Fen", "Mira Vale; Ines"),
+            ("Vocals by: Mira Vale.", "Mira Vale"),
+            ("Singer: Mira Vale\n...\nSinger : Mira Vale", "Mira Vale"),
+            ("1. Paper Boats\nSinger: Mira Vale\n2. Low Tide\nSinger: Ines", ""),
+            ("Singers: Tide Music", ""),
+            ("Artist Name: Ash, Moss\nMusic: Fen", ""),
+            ("Singers: https://shelf.example/all", ""),
+            ("The singers of this film are well known - to everybody who has ever been near a harbor in the evening", ""),
+            ("", ""),
+        ] {
+            assert_eq!(sung(about), names, "{about}");
+        }
+        let names = |all: &[&str]| all.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let about = "Singer: Somebody Else";
+        assert_eq!(singers("Tide Music", &names(&["Mira Vale", "Ines"]), about), names(&["Mira Vale", "Ines"]));
+        assert_eq!(singers("Mira Vale - Topic", &names(&["Mira Vale", "Ines"]), about), names(&["Mira Vale", "Ines"]));
+        assert!(singers("MiraValeVEVO", &names(&["Mira Vale"]), about).is_empty());
+        assert!(singers("Mira Vale - Topic", &[], about).is_empty());
+        assert!(by_channel("Tide Music - Telugu", "Tide Music - Telugu") && by_channel("Mira Vale Official", "Mira Vale"));
+        assert!(!by_channel("Tide Music", "Mira Vale"));
+    }
+
+    #[test]
     fn lyrics_are_asked_for_with_the_names_of_the_song_and_not_of_the_video() {
         for (title, artist, album, names) in [
             (r#"Paper Boats (From "Glass Harbor")"#, "Mira Vale", "Hits", ("paper boats", "glass harbor")),
@@ -596,7 +678,7 @@ mod tests {
         let row = line(r#"Paper Boats (From "Glass Harbor")"#, "Ines", "Hits", Some(200.0));
         let video = line("Glass Harbor Songs | Paper Boats Full Video Song | Ines, Fen Harker", "Tide Music", "", Some(200.0));
         for asked in [&row, &video] {
-            let fits = |s| by_words(asked, &[s]).is_some();
+            let fits = |s| by_words(asked, &[s], IN_TIME_S).is_some();
             assert!(fits(sung("Paper Boats", "Somebody Else", "Glass Harbor", 201.0)), "{}", asked.title);
             assert!(fits(sung("Paper Boats", "Mira Vale & Ines", "Best", 198.0)), "{}", asked.title);
             assert!(!fits(sung("Paper Boats", "Somebody Else", "Other Harbor", 200.0)), "{}", asked.title);
@@ -606,9 +688,9 @@ mod tests {
         }
         let dubbed = line("Paper Boats [TELUGU]", "Ines", "Glass Harbor", Some(200.0));
         let hits = [sung("Paper Boats [Hindi]", "Ines", "Glass Harbor", 200.0), sung("Paper Boats", "Ines", "Glass Harbor", 201.0)];
-        assert_eq!(by_words(&dubbed, &hits), Some(1));
-        assert_eq!(by_words(&line("Paper Boats", "Ines", "", Some(200.0)), &hits), Some(1), "one without a language first");
-        assert_eq!(by_words(&line("Paper Boats", "Ines", "Glass Harbor", None), &hits), None);
+        assert_eq!(by_words(&dubbed, &hits, IN_TIME_S), Some(1));
+        assert_eq!(by_words(&line("Paper Boats", "Ines", "", Some(200.0)), &hits, IN_TIME_S), Some(1), "one without a language first");
+        assert_eq!(by_words(&line("Paper Boats", "Ines", "Glass Harbor", None), &hits, IN_TIME_S), None);
     }
 
     #[test]

@@ -149,6 +149,15 @@
 .app-menu[data-keys] .menu-item:hover {
   background: none;
 }
+/* a finger that rests where the menu opens has chosen nothing */
+@media (pointer: coarse) {
+  .app-menu:not([data-keys]) .menu-item:hover:not(:active, :focus) {
+    background: none;
+  }
+  .app-menu:not([data-keys]) .app-menu-tiles .menu-item:hover:not(:active, :focus) {
+    background: var(--fill-soft);
+  }
+}
 .app-menu .menu-item:focus,
 .app-menu .menu-item[aria-expanded="true"],
 .app-menu:not([data-keys]) .menu-item:hover {
@@ -280,4 +289,9 @@ tr[data-menu-open] {
   width: fit-content;
   margin-inline: auto;
   pointer-events: auto;
+}
+/* its dots stand beside it: room for them, or a long name pushes them out of the window */
+.night-title.has-more > p {
+  max-width: calc(100% - 104px);
+  text-wrap: balance;
 }

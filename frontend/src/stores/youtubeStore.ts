@@ -4,7 +4,8 @@ import { useSyncExternalStore } from "react"
 import { create } from "zustand"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
-import { guestOf, isGuest, trackOf } from "@/lib/guestSongs"
+import { guestOf, isGuest, saidToBe, trackOf } from "@/lib/guestSongs"
+import { slowly } from "@/lib/slowly"
 import { byIds } from "@/lib/songsByIds"
 import { toast } from "@/lib/toast"
 import { libraryVersion } from "@/mix/stale"
@@ -46,11 +47,14 @@ let run = 0
 let answered: { question: string; songs: Song[]; at: number; version: number } | null = null
 /** the question on its way */
 let asking: string | null = null
+let onItsWay = new AbortController()
 
-/** The answer to a question on its way is not wanted any more. */
+/** The answer to a question on its way is not wanted any more. The browser has only six connections to the server, and
+ *  a song waits for one of them. */
 function forgetQuestion() {
   run++
   asking = null
+  onItsWay.abort()
 }
 
 /** What is searched for: one letter finds nothing worth showing. */
@@ -89,7 +93,9 @@ export async function playAs(song: Song, chosen: Song): Promise<boolean> {
   try {
     const { addonId } = trackOf(chosen)
     await api.put(`/songs/${song.id}/outside`, { addon_id: addonId, id: chosen.external_id, cover: chosen.artwork_url ?? null })
-    learn(new Map([[song.id, { cover: chosen.artwork_url ?? null }]]))
+    learn(new Map([[song.id, { cover: chosen.artwork_url ?? null, id: chosen.external_id }]]))
+    // the player still holds the sound of the one before
+    if (usePlayerStore.getState().currentSong?.id === song.id) usePlayerStore.setState((s) => ({ seek: 0, songStarts: s.songStarts + 1 }))
     return true
   } catch (e) {
     toast.error(errorMessage(e) ?? "That did not work")
@@ -104,20 +110,13 @@ function turnTo(s: YouTubeState, query: string): Partial<YouTubeState> {
   return words ? { query, ...(!s.songs.length && { status: "loading" }) } : { query, songs: [], status: "idle" }
 }
 
-function inTime<T>(answer: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("No answer")), PATIENCE_MS)
-  })
-  return Promise.race([answer, late]).finally(() => clearTimeout(timer))
-}
-
-async function ask(path: string, sourceId: string): Promise<Song[]> {
+async function ask(path: string, sourceId: string, asked = new AbortController()): Promise<Song[]> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) throw new Error("Offline")
-  const { data } = await inTime(api.get<AddonSearchResponse>(path))
+  const late = setTimeout(() => asked.abort(), PATIENCE_MS)
+  const { data } = await api.get<AddonSearchResponse>(path, asked.signal).finally(() => clearTimeout(late))
   const saved = data.tracks.flatMap((t) => t.song_id ?? [])
   // the library's own words for them are nice to have, not needed
-  const own = new Map((saved.length ? await inTime(byIds(saved)).catch(() => []) : []).map((s) => [s.id, s]))
+  const own = new Map((saved.length ? await byIds(saved).catch(() => []) : []).map((s) => [s.id, s]))
   const songs = data.tracks.map((t) => own.get(t.song_id ?? 0) ?? guestOf(sourceId, t))
   // a list may name a song twice
   return [...new Map(songs.map((s) => [s.id, s])).values()]
@@ -126,7 +125,7 @@ async function ask(path: string, sourceId: string): Promise<Song[]> {
 /** Songs of the source that go well after `song`, which may be any of the library. */
 export function similarTo(sourceId: string, song: Song): Promise<Song[]> {
   const to = isGuest(song) ? `id=${encodeURIComponent(song.external_id ?? "")}` : `song=${song.id}`
-  return ask(`/addons/${encodeURIComponent(sourceId)}/similar?${to}`, sourceId)
+  return slowly(() => ask(`/addons/${encodeURIComponent(sourceId)}/similar?${to}`, sourceId))
 }
 
 /** The library's song takes the guest's place wherever the player holds it. One that plays goes on as it is: another id
@@ -169,12 +168,14 @@ export const useYouTubeStore = create<YouTubeState>((set, get) => ({
         return set({ songs: answered!.songs, status: "here" })
       }
     }
-    const mine = ++run
+    forgetQuestion()
+    const mine = run
     asking = question
+    onItsWay = new AbortController()
     // the same list read anew stays on the page until the new one is there
     set(answered?.question === question ? { songs: answered.songs, status: "here" } : { songs: [], status: "loading" })
     try {
-      const songs = await ask(question, sourceId)
+      const songs = await ask(question, sourceId, onItsWay)
       if (mine !== run) return
       answered = { question, songs, at: Date.now(), version }
       set({ songs, status: "here" })
@@ -195,14 +196,7 @@ export const useYouTubeStore = create<YouTubeState>((set, get) => ({
     set((s) => ({ adding: new Set(s.adding).add(guest.id) }))
     const { addonId, track } = trackOf(guest)
     try {
-      const { data: song } = await api.post<ApiResponse<Song>>(`/addons/${encodeURIComponent(addonId)}/save`, {
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        duration: track.duration,
-        external_id: track.id,
-        artwork_url: track.artworkURL,
-      })
+      const { data: song } = await api.post<ApiResponse<Song>>(`/addons/${encodeURIComponent(addonId)}/save`, saidToBe(track))
       showInPlayer(guest, song)
       const swap = (songs: Song[]) => songs.map((other) => (other.id === guest.id ? song : other))
       set((s) => ({ songs: swap(s.songs) }))

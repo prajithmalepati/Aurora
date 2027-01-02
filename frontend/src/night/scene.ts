@@ -28,6 +28,9 @@ export type Mode = "full" | "calm" | "off"
 /** what stands on the ground of a page: covers above its list, a wall of covers, or nothing */
 export type Ground = "covers" | "wall" | "none"
 
+/** The large picture of a cover that did not come is asked for again after this. */
+const AGAIN_MS = 5000
+
 /** what people may turn down or off in the look */
 export interface Look {
   pulse: "off" | "soft" | "strong"
@@ -445,6 +448,8 @@ export class Scene {
   private torch = spring(0, 0.3)
   private dark = spring(0, 1.1)
   private slide = spring(0, 0.55)
+  /** how far the covers were from the current song when a finger took them; null without one */
+  private pushed: number | null = null
   private show = spring(1, 0.6)
   private power = spring(0, 0.5)
   private fade = spring(1, 0.7)
@@ -825,6 +830,30 @@ export class Scene {
     this.wake()
   }
 
+  /** px from the current cover to the next one, or 0 while nothing is drawn. */
+  stride(): number {
+    const { view } = this
+    return view ? this.spotAt(1, view)[0] - this.spotAt(0, view)[0] : 0
+  }
+
+  /** A finger pushes the standing covers `along` places from where it took them, or the whole page down by a part of
+   *  its way to the bar. */
+  push(along: number, down: number): void {
+    this.pushed ??= this.slide.v - this.index
+    const at = this.index + this.pushed + along
+    Object.assign(this.slide, { v: at, t: at, s: 0 })
+    Object.assign(this.now, { v: 1 - down, t: 1 - down, s: 0 })
+    this.wake()
+  }
+
+  /** It lets go at a speed of so many places a second: the covers return to the current song. */
+  unpush(speed: number): void {
+    this.pushed = null
+    Object.assign(this.slide, { t: this.index, s: speed })
+    this.now.t = 1
+    this.wake()
+  }
+
   setReducedMotion(reduced: boolean): void {
     this.reduced = reduced
     this.wake()
@@ -1164,7 +1193,7 @@ export class Scene {
     this.wake()
   }
 
-  private async loadHero(cover: SceneCover, layer: HeroLayer): Promise<void> {
+  private async loadHero(cover: SceneCover, layer: HeroLayer, tries = 0): Promise<void> {
     const url = cover.heroUrl
     layer.lettered = !url
     // always a turn later, even with nothing to load: this is asked for in the middle of a frame
@@ -1176,6 +1205,8 @@ export class Scene {
     layer.tint = (this.byId.get(cover.id)?.palette ?? this.host.palette(picture)).c1
     layer.ok = this.heroNew = true
     this.wake()
+    const same = () => this.heroes.get(cover.id) === layer && cover.heroUrl === url
+    if (url && !image && tries < 2) this.host.later(() => same() && void this.loadHero(cover, layer, tries + 1), AGAIN_MS)
   }
 
   /** Hand the floor the covers there are to lie on the ground. */

@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use tokio::sync::watch;
 
 use super::renew::{self, SameFile};
-use super::{built_in, detail, enabled_owner, fetch_large_cover, open_link, owner_of};
+use super::{built_in, detail, enabled_owner, fetch_large_cover, name_singers, open_link, owner_of};
 use crate::AppState;
 use crate::kept::played;
 use crate::routes::songs::parse_range;
@@ -517,6 +517,9 @@ fn keep(state: &Arc<AppState>, song: &Arc<Song>) {
     let (state, song) = (state.clone(), song.clone());
     tokio::spawn(async move {
         let Name { addon_id, external_id, .. } = &song.name;
+        if let Some(singers) = state.addon_state.sources.of(addon_id).and_then(|s| s.singers(external_id)) {
+            name_singers(&*state.conn.lock().await, addon_id, external_id, &singers);
+        }
         let Some((words, cover)) = played::wanted(&state, addon_id, external_id).await else {
             // it may come into the library while it is held
             lock(&song.sound).kept = false;

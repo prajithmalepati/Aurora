@@ -53,3 +53,8 @@ export const trackOf = (song: Song): { addonId: string; track: AddonSearchTrack 
     format: song.file_format,
   },
 })
+
+/** Its names as the server takes them. */
+export function saidToBe({ id, title, artist, album, duration, artworkURL }: AddonSearchTrack) {
+  return { external_id: id, title, artist, album, duration: duration == null ? null : Math.round(duration), artwork_url: artworkURL }
+}

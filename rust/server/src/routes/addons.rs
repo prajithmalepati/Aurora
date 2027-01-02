@@ -1279,6 +1279,9 @@ pub async fn save_addon_track(
     ) {
         Ok(song_id) => {
             waiting::settle_after_change(&conn);
+            if let Some(singers) = source.and_then(|s| s.singers(&external_id)) {
+                name_singers(&conn, &addon_id, &external_id, &singers);
+            }
             match aurora_core::db::queries::get_song(&conn, song_id) {
                 Ok(Some(song)) => envelope::ok(song, "ok").into_response(),
                 Ok(None) => envelope::not_found("Song not found after save").into_response(),
@@ -1303,37 +1306,81 @@ pub struct HeardBody {
     played: PlayedBody,
 }
 
+/// The id of a song that plays from a source, whether it is in the library or not.
+fn id_of(state: &AppState, conn: &aurora_core::rusqlite::Connection, addon_id: &str, song: &AddonSaveTrack) -> Result<i64, Response> {
+    use aurora_core::db::queries::{HeardSong, song_heard};
+    let (addon, _) = get_addon_checked(conn, addon_id)?;
+    let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or(""));
+    if source.is_none_or(|s| !s.has_song(&song.external_id)) {
+        return Err(detail(StatusCode::BAD_REQUEST, "Invalid external id"));
+    }
+    let heard = HeardSong {
+        title: &song.title,
+        artist: &song.artist,
+        album: song.album.as_deref(),
+        duration: song.duration,
+        external_id: &song.external_id,
+        artwork_url: song.artwork_url.as_deref(),
+    };
+    let id = song_heard(conn, addon_id, &heard).map_err(|e| {
+        eprintln!("a song that was heard could not be kept: {e}");
+        detail(StatusCode::INTERNAL_SERVER_ERROR, "The song could not be written down")
+    })?;
+    if let Some(singers) = source.and_then(|s| s.singers(&song.external_id)) {
+        name_singers(conn, addon_id, &song.external_id, &singers);
+    }
+    Ok(id)
+}
+
+/// POST /api/addons/{addon_id}/known — the id under which a choice for a song is kept that is not in the library.
+pub async fn known(State(state): State<Arc<AppState>>, Path(addon_id): Path<String>, Json(song): Json<AddonSaveTrack>) -> Response {
+    match id_of(&state, &*state.conn.lock().await, &addon_id, &song) {
+        Ok(id) => envelope::ok(serde_json::json!({ "id": id }), "ok").into_response(),
+        Err(answer) => answer,
+    }
+}
+
 /// POST /api/addons/{addon_id}/heard — a listen of a song that plays from a source without being in the library.
 pub async fn heard(State(state): State<Arc<AppState>>, Path(addon_id): Path<String>, Json(body): Json<HeardBody>) -> Response {
-    use aurora_core::db::history::MIN_HEARD_MS;
-    use aurora_core::db::queries::{HeardSong, song_heard};
+    if body.played.listened_ms < aurora_core::db::history::MIN_HEARD_MS {
+        return detail(StatusCode::UNPROCESSABLE_ENTITY, "Listen below the play threshold");
+    }
+    let conn = state.conn.lock().await;
+    match id_of(&state, &conn, &addon_id, &body.song) {
+        Ok(id) => write_down(&state, &conn, id, &body.played),
+        Err(answer) => answer,
+    }
+}
+
+/// The library's songs that were only said to be by the channel go to those who sing them.
+fn name_singers(conn: &aurora_core::rusqlite::Connection, addon_id: &str, external_id: &str, singers: &super::sources::Singers) {
+    if let Err(e) = sought::by_singers(conn, addon_id, external_id, &singers.channel, &singers.names) {
+        eprintln!("Songs: who sings {external_id} could not be written down: {e}");
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SaidToBeBy {
+    artist: String,
+}
+
+/// POST /api/addons/{addon_id}/singers/{external_id}: who sings a song that plays, where it is only said to be by the
+/// channel it was found on. Nobody outside is asked: it came with the address of its sound.
+pub async fn singers(
+    State(state): State<Arc<AppState>>,
+    Path((addon_id, external_id)): Path<(String, String)>,
+    Json(SaidToBeBy { artist }): Json<SaidToBeBy>,
+) -> Response {
     let conn = state.conn.lock().await;
     let (addon, _) = match get_addon_checked(&conn, &addon_id) {
         Ok(found) => found,
         Err(resp) => return resp,
     };
     let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or(""));
-    if source.is_none_or(|s| !s.has_song(&body.song.external_id)) {
-        return detail(StatusCode::BAD_REQUEST, "Invalid external id");
-    }
-    if body.played.listened_ms < MIN_HEARD_MS {
-        return detail(StatusCode::UNPROCESSABLE_ENTITY, "Listen below the play threshold");
-    }
-    let song = HeardSong {
-        title: &body.song.title,
-        artist: &body.song.artist,
-        album: body.song.album.as_deref(),
-        duration: body.song.duration,
-        external_id: &body.song.external_id,
-        artwork_url: body.song.artwork_url.as_deref(),
-    };
-    match song_heard(&conn, &addon_id, &song) {
-        Ok(id) => write_down(&state, &conn, id, &body.played),
-        Err(e) => {
-            eprintln!("a song that was heard could not be kept: {e}");
-            detail(StatusCode::INTERNAL_SERVER_ERROR, "The history could not be written")
-        }
-    }
+    let Some(singers) = source.and_then(|s| s.singers(&external_id)) else { return envelope::ok(Value::Null, "ok").into_response() };
+    name_singers(&conn, &addon_id, &external_id, &singers);
+    let other = aurora_core::db::videos::by_channel(&singers.channel, &artist);
+    envelope::ok(other.then(|| serde_json::json!({"artist": singers.names.join(", ")})).into(), "ok").into_response()
 }
 
 /// A link for a song from its addon, and when it ends. `ended`: the last one, when it does not work any more. `opus` is

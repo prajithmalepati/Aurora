@@ -111,6 +111,19 @@ pub fn get_cached(conn: &Connection, song_id: i64) -> Result<Option<CachedLyrics
         .optional()?)
 }
 
+/// What the listener chose for a song of a source, and how much later its words are shown than their times say.
+pub fn own_words_of(conn: &Connection, source: &str, external_id: &str) -> Result<(Option<CachedLyrics>, i64)> {
+    let known = conn
+        .query_row(
+            "SELECT id, COALESCE((SELECT ms FROM lyrics_shift WHERE song_id = id), 0) FROM songs WHERE source = ?1 AND external_id = ?2",
+            [source, external_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, shift_ms)) = known else { return Ok((None, 0)) };
+    Ok((get_cached(conn, id)?.filter(|kept| is_own(&kept.source)), shift_ms))
+}
+
 pub fn put_cached(conn: &Connection, song_id: i64, c: &CachedLyrics) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO lyrics_cache (song_id, source, synced, plain, fetched_at) \

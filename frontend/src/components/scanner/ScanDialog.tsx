@@ -17,7 +17,7 @@ import { useImportStore } from "@/stores/importStore"
 import { api, ApiError } from "@/lib/api"
 import { PhoneFolders } from "./PhoneFolders"
 import { PlaylistChoice } from "./PlaylistChoice"
-import { playlistMode, scanRequest, type PlaylistMode } from "@/lib/playlistMode"
+import { playlistMode, scanRequest, type PlaylistMode, type SongFolders } from "@/lib/playlistMode"
 
 const isTauri = "__TAURI_INTERNALS__" in window
 
@@ -27,8 +27,8 @@ interface FormState {
   ticked: string[]
   playlistName: string
   chosenPlaylists: PlaylistMode | null
-  /** Folders under folderPath that directly hold songs; null while unknown. */
-  folders: number | null
+  /** Null while unknown. */
+  folders: SongFolders | null
   error: string | null
   starting: boolean
   watchFolder: boolean
@@ -46,20 +46,23 @@ const INITIAL_STATE: FormState = {
 }
 
 /** Null when the folder cannot be read; nothing is preselected then. */
-async function countSongFolders(folderPath: string): Promise<number | null | "no-folder"> {
+async function countSongFolders(folderPath: string): Promise<SongFolders | null | "no-folder"> {
   try {
-    const res = await api.post<{ data: { folders: number } }>("/scan/folders", { folder_path: folderPath })
-    return res.data.folders
+    return (await api.post<{ data: SongFolders }>("/scan/folders", { folder_path: folderPath })).data
   } catch (e) {
     return e instanceof ApiError && e.status === 404 ? "no-folder" : null
   }
 }
 
 /** Of all the folders together; null when one of them cannot be counted. */
-async function countAll(paths: string[]): Promise<number | null | "no-folder"> {
-  const counts = await Promise.all(paths.map(countSongFolders))
-  if (counts.includes("no-folder")) return "no-folder"
-  return counts.every((n) => typeof n === "number") ? counts.reduce((a, b) => a + b, 0) : null
+async function countAll(paths: string[]): Promise<SongFolders | null | "no-folder"> {
+  const sum = { folders: 0, nested: 0 }
+  for (const count of await Promise.all(paths.map(countSongFolders))) {
+    if (!count || count === "no-folder") return count
+    sum.folders += count.folders
+    sum.nested += count.nested
+  }
+  return sum
 }
 
 /** Mounted once, beside the pages; open it with openDialog of the import store. */
@@ -207,7 +210,7 @@ export function ScanDialog() {
 
           <PlaylistChoice
             mode={mode}
-            folders={paths.length ? state.folders : null}
+            folders={paths.length ? (state.folders?.folders ?? null) : null}
             name={state.playlistName}
             disabled={loading}
             onMode={(chosenPlaylists) => setState((s) => ({ ...s, chosenPlaylists }))}
