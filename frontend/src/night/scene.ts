@@ -17,7 +17,7 @@ import {
 } from "./palette"
 import { rgb } from "./ink"
 import type { Aurora } from "./shaders"
-import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
+import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomFrame, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
 import { changing, depth, GROUND, inSight, oneMove, Shelf, STANDS, type ShelfSongs } from "./shelf"
 import { glide, spring, step, type Spring } from "./spring"
@@ -30,6 +30,10 @@ export type Ground = "covers" | "wall" | "none"
 
 /** The large picture of a cover that did not come is asked for again after this. */
 const AGAIN_MS = 5000
+
+const LENS: RoomFrame["lens"] = [0.36, 20, 0, 2.4]
+/** a phone's panes are small and lie on the dim end of the ground: clearer, or they are gray cards */
+const PHONE_LENS: RoomFrame["lens"] = [1.45, 30, 0.9, 8.5]
 
 /** what people may turn down or off in the look */
 export interface Look {
@@ -421,6 +425,7 @@ export class Scene {
   private width = 1
   private height = 1
   private dpr = 1
+  private glassDpr = 0
   private head = 0
   private mini: Rect = { x: 0, y: 0, width: 48, height: 48 }
   private glassBoxes: GlassBox[] = []
@@ -638,10 +643,12 @@ export class Scene {
     this.wake()
   }
 
-  setViewport(width: number, height: number, dpr: number): void {
+  /** `glassDpr`: where the glass is drawn with more dots than the picture behind it */
+  setViewport(width: number, height: number, dpr: number, glassDpr = 0): void {
     this.width = width
     this.height = height
     this.dpr = dpr
+    this.glassDpr = glassDpr
     this.wake()
   }
 
@@ -1834,7 +1841,10 @@ export class Scene {
         0.006,
     )
 
-    this.room.size(W, H, Math.round(Math.min(this.dpr || 1, 1.5) * this.q * 20) / 20)
+    // a page on a phone is small, and its covers are looked at from close by
+    const most = this.glassDpr ? this.dpr : 1.5
+    const fine = Math.round(Math.min(this.dpr || 1, most) * this.q * 20) / 20
+    this.room.size(W, H, fine, this.q < 0.8 ? fine : Math.max(fine, this.glassDpr))
     if (this.heroNew) {
       this.room.coversDone()
       this.heroNew = false
@@ -1894,6 +1904,7 @@ export class Scene {
       rim: [hor, lerp(0.62, 0.62 * Math.sqrt(view.k), page)],
       sprites,
       glass: this.glass(),
+      lens: this.glassDpr ? PHONE_LENS : LENS,
       hor,
       head: this.head,
       bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, 1 - 0.4 * page)) * this.show.v,

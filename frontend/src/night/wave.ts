@@ -68,6 +68,8 @@ export interface WaveOptions {
   grab: number
   /** where the pointer is, in px, and how much it counts */
   pointer: [x: number, strength: number]
+  /** what is still to come is a groove in the glass, not a line on it */
+  groove?: boolean
   inks: (string | CanvasGradient)[]
 }
 
@@ -160,18 +162,26 @@ export class Wave {
     return swing * share * (Math.sin(turn) * 0.88 + Math.sin(turn * 0.41 + start) * 0.22)
   }
 
-  draw(ctx: CanvasRenderingContext2D, { width: w, progress, flow, grab, pointer: [px, near], inks }: WaveOptions): void {
+  draw(ctx: CanvasRenderingContext2D, { width: w, progress, flow, grab, pointer: [px, near], groove, inks }: WaveOptions): void {
     const x1 = clamp(progress) * w
     ctx.clearRect(0, 0, w, HEIGHT)
     ctx.lineCap = ctx.lineJoin = "round"
     // what is still to come
     const rest = Math.min(x1, w - 2)
-    ctx.lineWidth = 3 + grab
-    ctx.strokeStyle = "rgb(255 255 255/.22)"
-    ctx.beginPath()
-    ctx.moveTo(rest, M)
-    ctx.lineTo(w - 2, M)
-    ctx.stroke()
+    const line = (wide: number, ink: string, at = M) => {
+      ctx.lineWidth = wide + grab
+      ctx.strokeStyle = ink
+      ctx.beginPath()
+      ctx.moveTo(rest, at)
+      ctx.lineTo(w - 4, at)
+      ctx.stroke()
+    }
+    if (groove) {
+      // light falls in from above: the far wall is lit, the near one dark
+      line(7, "rgb(255 255 255/.2)", M + 0.7)
+      line(7, "rgb(0 0 0/.34)", M - 0.3)
+      line(5.4, "rgb(255 255 255/.13)", M + 0.3)
+    } else line(3, "rgb(255 255 255/.22)")
     if (near > 0.01) this.gather(ctx, px, near)
 
     const n = Math.max(2, Math.ceil(x1 / STEP))

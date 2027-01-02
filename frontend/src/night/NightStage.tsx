@@ -14,15 +14,18 @@ import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
 
-const PHONE_DPR = 1.25
+/** What a phone's picture is drawn with for each dot of the page, and its glass. */
+const PHONE_DPR = 1.75
+const PHONE_GLASS_DPR = 3
 
 /** The window: its size, whether anyone is looking or here, and how much motion they asked for. */
 function followWindow(scene: Scene): () => void {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)")
   const size = () => {
-    // a phone's screen has far more dots than its graphics need to fill
-    const dpr = phoneShape() ? Math.min(window.devicePixelRatio, PHONE_DPR) : window.devicePixelRatio
-    scene.setViewport(window.innerWidth, window.innerHeight, dpr)
+    const dpr = window.devicePixelRatio
+    // a phone's screen has far more dots than the soft sky needs, but the rim of a pane is as thin as one of them
+    if (phoneShape()) scene.setViewport(window.innerWidth, window.innerHeight, Math.min(dpr, PHONE_DPR), Math.min(dpr, PHONE_GLASS_DPR))
+    else scene.setViewport(window.innerWidth, window.innerHeight, dpr)
     stage.measure()
   }
   const motion = () => scene.setReducedMotion(reduced.matches)
