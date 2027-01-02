@@ -95,9 +95,8 @@ export function followWatchedFolders(): void {
 async function watchFolder(request: ScanRequest) {
   try {
     await api.post("/watch", { path: request.folder_path, folder_playlists: request.folder_playlists === true })
-    toast.success("Folder added to watch list", { id: "watched" })
   } catch {
-    toast.error("Failed to add folder to watch list")
+    toast.error("New music in this folder will not be added by itself")
   }
 }
 
@@ -112,7 +111,8 @@ function together(a: ScanResult, b: ScanResult): ScanResult {
   return sum as unknown as ScanResult
 }
 
-function announce(result: ScanResult) {
+/** `seen` when the page itself says that the songs are in: a message would lie on its button. */
+function announce(result: ScanResult, seen: boolean) {
   const parts: string[] = []
   const { imported, new_songs: added = imported, moved = 0 } = result
   const updated = imported - added - moved
@@ -121,7 +121,7 @@ function announce(result: ScanResult) {
   if (updated > 0) parts.push(`${updated} updated`)
   if (result.replaced) parts.push(`${result.replaced} upgraded`)
   if (result.playlists_created) parts.push(result.playlists_created === 1 ? "1 playlist" : `${result.playlists_created} playlists`)
-  toast.success(parts.length ? `Imported: ${parts.join(", ")}` : "Scan complete — nothing new")
+  if (!seen) toast.success(parts.length ? `Imported: ${parts.join(", ")}` : "Scan complete — nothing new")
   const failed = result.errors.length
   if (failed) toast.error(`${failed} ${failed === 1 ? "file" : "files"} could not be read`)
 }
@@ -180,7 +180,7 @@ export const useImportStore = create<ImportState>((set, get) => ({
           ended = true
           set({ running: false, progress: null, result: all })
           showNewSongs()
-          announce(all)
+          announce(all, get().welcoming)
           if (watch) for (const one of requests) await watchFolder(one)
         } else if (event.type === "error") {
           throw new Error(event.message as string)

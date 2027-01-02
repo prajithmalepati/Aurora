@@ -136,7 +136,7 @@ export function MixHeader(props: MixHeaderProps) {
         onPlay={props.onPlay}
         onShuffle={props.onShuffle}
         disabled={none}
-        search={{ value: state.q, onChange: (q) => onChange((s) => ({ ...s, q })), placeholder: "Search titles, artists, albums..." }}
+        search={{ value: state.q, onChange: (q) => onChange((s) => ({ ...s, q })), placeholder: "Songs, artists, albums" }}
         tools={
           <>
             <button className="tool" title="Type your own filter" onClick={props.onWrite}>

@@ -4796,6 +4796,10 @@ async function phoneTouch({ lib }) {
     }
     check("phone: no page is wider than the screen", wide.every((w) => w <= 412), wide.join())
 
+    await tab("Search")
+    await page.locator(".view-search input").fill("tone")
+    await library("All Songs")
+    check("phone: All Songs ends the search", (await page.locator(".shelf-title h1").textContent()) === "All Songs" && !(await page.locator(".view-search").count()))
     await library("Folders")
     await page.locator(".folder-tree button[title]").first().tap()
     const box = await page.getByRole("switch", { name: "Include subfolders" }).boundingBox()
@@ -4810,6 +4814,32 @@ async function phoneTouch({ lib }) {
 
     await playQueue(page, songs)
     await page.getByRole("button", { name: "Open Now Playing" }).first().tap()
+    await page.getByRole("button", { name: "Open lyrics" }).waitFor()
+    await sleep(900)
+    const touch = await page.context().newCDPSession(page)
+    const swipe = async (dx, dy) => {
+      const at = (part) => [{ x: 206 + dx * part, y: 380 + dy * part }]
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) })
+      for (let i = 1; i <= 8; i++) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i / 8) }).then(() => sleep(16))
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await sleep(900)
+      return page.evaluate(() => { const p = window.__auroraTest.player.getState(); return `${p.queueIndex} of ${p.queue.map((s) => s.id).join()}` })
+    }
+    const ids = songs.map((s) => s.id).join()
+    check("phone: a swipe to the left plays the next song and moves none", (await swipe(-180, 0)) === `1 of ${ids}`)
+    check("phone: a swipe to the right plays the one before", (await swipe(180, 0)) === `0 of ${ids}`)
+    check("phone: at the start of the queue it stays", (await swipe(180, 0)) === `0 of ${ids}`)
+    const back = page.getByRole("button", { name: "Back", exact: true })
+    await swipe(0, 260)
+    check("phone: a swipe down closes the song page", !(await back.isVisible()))
+    await playQueue(page, songs.map((s) => ({ ...s, title: "The Lighthouse Keeper Counts Every Boat That Never Comes Home", artist: "The Wandering Orchestra of the Lower Northern Provinces", album: "Songs for a Very Long Winter Evening Beside the Harbor" })))
+    await page.getByRole("button", { name: "Open Now Playing" }).first().tap()
+    await sleep(900)
+    const dots = await page.locator(".night-title .more").boundingBox()
+    check("phone: beside the longest name its menu is on the screen", dots.x + dots.width <= 412, JSON.stringify(dots))
+    const [next, title] = await page.evaluate(() => ['.night-queued[data-away="1"] .night-caption', ".night-title"].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()))
+    check("phone: the longest name leaves what comes next readable", title.top >= next.bottom, `${title.top} under ${next.bottom}`)
+    await playQueue(page, songs)
     await page.getByRole("button", { name: "Open lyrics" }).tap()
     await sleep(900)
     const under = await page.locator(".night-queued:not([hidden])").evaluateAll((els) => els.map((el) => {

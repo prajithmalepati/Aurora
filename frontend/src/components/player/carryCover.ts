@@ -1,8 +1,10 @@
-/* What moves a cover of the song page to another place in the queue: the pointer, or Alt with an arrow. */
+/* What moves a cover of the song page to another place in the queue: the pointer, or Alt with an arrow. On a phone a
+   finger there changes the song (swipeSong.ts), and the queue is put in order in its own list. */
 import type { KeyboardEvent as KeyPress, PointerEvent as Press } from "react"
 import { endLongPress, swallowClick } from "@/components/menu/menuProps"
 import { stage } from "@/night/appStage"
 import { keyLanding } from "@/night/carry"
+import { phoneShape } from "@/lib/phone"
 import { usePlayerStore } from "@/stores/playerStore"
 
 /** px a press may move and still be a click */
@@ -11,7 +13,7 @@ const SLACK = 8
 /** A press on the cover at `at`: moved, it takes the cover along until it ends. Listened for on the window, because
  *  the cover's button may leave the page meanwhile. */
 export function pressCover(press: Press<HTMLElement>, at: number): void {
-  if (press.button !== 0 || !press.isPrimary) return
+  if (press.button !== 0 || !press.isPrimary || (press.pointerType === "touch" && phoneShape())) return
   const { pointerId, clientX, clientY, currentTarget: cover } = press
   const listening = new AbortController()
   const on = { capture: true, signal: listening.signal }

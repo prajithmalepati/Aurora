@@ -5,9 +5,11 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
@@ -76,7 +78,6 @@ class FileToSave {
     permissions = [
         Permission(strings = [Manifest.permission.READ_MEDIA_AUDIO], alias = "audio"),
         Permission(strings = [Manifest.permission.READ_EXTERNAL_STORAGE], alias = "storage"),
-        Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications"),
     ]
 )
 class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
@@ -111,14 +112,20 @@ class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** Which rights there are to ask for before the phone's music can be listed. */
+    /** Which right there is to ask for before the phone's music can be listed. */
     @Command
     fun musicAccess(invoke: Invoke) {
         val ret = JSObject()
         // Android 13 split the right to read files; asking for one this version does not know is refused
-        val ask = if (Build.VERSION.SDK_INT >= 33) listOf("audio", "notifications") else listOf("storage")
-        ret.put("ask", JSArray().also { list -> ask.forEach { list.put(it) } })
+        ret.put("ask", if (Build.VERSION.SDK_INT >= 33) "audio" else "storage")
         invoke.resolve(ret)
+    }
+
+    /** Aurora's page in Android's settings: after two refusals only there a right can still be given. */
+    @Command
+    fun appSettings(invoke: Invoke) {
+        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)))
+        invoke.resolve()
     }
 
     /** Android's own list of music, by folder: each with the number of songs that lie in it directly. */

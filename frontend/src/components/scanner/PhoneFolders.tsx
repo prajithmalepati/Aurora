@@ -1,7 +1,7 @@
 /* A phone has no folder dialog that gives a path: the folders that hold music, to tick. */
 import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { androidMusicFolders } from "@/lib/android"
+import { androidMusicFolders, openAppSettings, type Music } from "@/lib/android"
 import { folderChoices, offered, preticked, type Choice } from "@/lib/phoneFolders"
 
 interface Props {
@@ -13,9 +13,11 @@ interface Props {
 /** Null while asking. */
 function useChoices(found: (choices: Choice[]) => void) {
   const [choices, setChoices] = useState<Choice[] | null>(null)
+  const [access, setAccess] = useState<Music["access"]>("given")
   const read = useCallback(() => {
-    void androidMusicFolders().then((list) => {
-      const next = folderChoices(list)
+    void androidMusicFolders().then((music) => {
+      const next = folderChoices(music.folders)
+      setAccess(music.access)
       setChoices(next)
       found(next)
     })
@@ -26,23 +28,43 @@ function useChoices(found: (choices: Choice[]) => void) {
     setChoices(null)
     read()
   }
-  return { choices, ask }
+  return { choices, access, ask }
+}
+
+const NONE: Record<Music["access"], { line: string; press: string }> = {
+  given: { line: "No music found on this phone.", press: "Look again" },
+  asked: { line: "Aurora needs your permission to see your music.", press: "Ask again" },
+  never: { line: "Aurora may not see your music. In Android’s settings, open Permissions and allow “Music and audio”.", press: "Open Android’s settings" },
+}
+
+/** Nothing to choose from, and the way out of it. */
+function None({ access, ask }: { access: Music["access"]; ask: () => void }) {
+  const press = () => {
+    if (access !== "never") return ask()
+    // back from there, the music is looked for by itself
+    const back = () => {
+      if (document.visibilityState !== "visible") return
+      document.removeEventListener("visibilitychange", back)
+      ask()
+    }
+    document.addEventListener("visibilitychange", back)
+    openAppSettings()
+  }
+  return (
+    <div className="space-y-3">
+      <p role="status" className="text-[13px] text-[var(--text-2)]">{NONE[access].line}</p>
+      <Button type="button" onClick={press}>{NONE[access].press}</Button>
+    </div>
+  )
 }
 
 export function PhoneFolders({ ticked, disabled, onTick }: Props) {
   // the usual ones come ticked, the first time only
   const [first] = useState(() => (ticked.length ? () => {} : (next: Choice[]) => onTick(preticked(next))))
-  const { choices, ask } = useChoices(first)
+  const { choices, access, ask } = useChoices(first)
 
   if (!choices) return <p role="status" className="text-[13px] text-[var(--text-3)]">Looking for music…</p>
-  if (!choices.length) {
-    return (
-      <div className="space-y-2">
-        <p className="text-[13px] text-[var(--text-2)]">No music found. Aurora needs your permission to see it.</p>
-        <Button type="button" variant="ghost" onClick={ask}>Look again</Button>
-      </div>
-    )
-  }
+  if (!choices.length) return <None access={access} ask={ask} />
   return (
     <ul className="max-h-[32dvh] overflow-y-auto" aria-label="Folders with music">
       {offered(choices, ticked).map((c) => (
@@ -67,10 +89,10 @@ export function PhoneFolders({ ticked, disabled, onTick }: Props) {
 /** One folder, for a watched folder that has moved: a press takes it. */
 export function PhoneFolderPick({ onPick }: { onPick: (path: string) => void }) {
   const [none] = useState(() => () => {})
-  const { choices } = useChoices(none)
+  const { choices, access, ask } = useChoices(none)
 
   if (!choices) return <p role="status" className="set-form text-[13px] text-[var(--text-3)]">Looking for music…</p>
-  if (!choices.length) return <p className="set-form text-[13px] text-[var(--text-2)]">No music found.</p>
+  if (!choices.length) return <div className="set-form"><None access={access} ask={ask} /></div>
   return (
     <ul className="set-form flex-wrap max-h-[40dvh] overflow-y-auto" aria-label="Where the folder is now">
       {choices.map((c) => (

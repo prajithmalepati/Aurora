@@ -228,7 +228,7 @@ function App() {
             shelf={{ songs: searching ? [] : songs, onPlay: handlePlaySong }}
             pending={songsLoading}
             shuffleLabel="Shuffle all songs"
-            search={!phone || searching ? { value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums, tags...", focus: searching } : undefined}
+            search={!phone || searching ? { value: searchQuery, onChange: setSearchQuery, placeholder: searching ? "Songs, artists, albums" : "Search titles, artists, albums, tags...", focus: searching } : undefined}
           />
           <div className="px-4 md:px-4">
           {/* Source filter chips — visible when there is another source or a filter is active */}
