@@ -95,7 +95,7 @@ export function dataUrlToBlob(dataUrl: string): Blob {
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>(path),
+  get: <T>(path: string, signal?: AbortSignal) => request<T>(path, signal && { signal }),
   post: <T>(path: string, body: unknown) => request<T>(path, json("POST", body)),
   put: <T>(path: string, body: unknown) => request<T>(path, json("PUT", body)),
   patch: <T>(path: string, body: unknown) => request<T>(path, json("PATCH", body)),

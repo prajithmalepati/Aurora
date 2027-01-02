@@ -3,7 +3,7 @@
 import { fakeYouTube } from "./fakeYouTube.mjs"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { createServer } from "node:http"
+import { createServer, request } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { crc32 } from "node:zlib"
@@ -5221,9 +5221,12 @@ async function keepPlayed({ page }) {
     await row("Second Floor").getByRole("img", { name: "Kept on this computer" }).waitFor()
     const words = await page.locator("[data-scroll-main] header").innerText()
     check("keep-played: without yt-dlp the kept song stays, and the other is gray", words.includes("2 songs") && (await row("Salt on the Window").evaluate((el) => getComputedStyle(el).opacity)) < 0.9, words)
-    const before = youtube.state.heard.length
+    // the server may still hold a song of the scenario before this one
+    const of = youtube.state.heard[0]
+    const asked = () => youtube.state.heard.filter((song) => song === of).length
+    const before = asked()
     await row("Second Floor").click()
-    check("keep-played: without yt-dlp it plays, and nobody is asked for it", await plays("Second Floor") && youtube.state.heard.length === before, `${youtube.state.heard.slice(0, before)} then ${youtube.state.heard.slice(before)}`)
+    check("keep-played: without yt-dlp it plays, and nobody is asked for it", await plays("Second Floor") && asked() === before, `${youtube.state.heard}, ${before} of them for it before`)
     check("keep-played: with its cover", await row("Second Floor").locator("img").evaluate((img) => img.complete && img.naturalWidth > 0))
     await shot(page, "17-kept-row")
     await stop()
@@ -5463,6 +5466,54 @@ async function findAll({ page }) {
   }
 }
 
+/** Every sound the window makes now: how loud, and whether its place moves. */
+const sounds = (page) => page.evaluate(() => (window.Howler?._howls ?? []).flatMap((howl) => howl._sounds
+  .filter((sound) => sound._node && !sound._node.paused)
+  .map(({ _node: node }) => ({ volume: node.volume, muted: node.muted, at: node.currentTime, waits: howl._queue.length }))))
+
+/** The next song is ready, but the place it begins at is not, and comes only after the fade: it is heard all the same. */
+async function lateStart({ page, lib }) {
+  const line = createServer((req, res) => {
+    const from = Number(/bytes=(\d+)/.exec(req.headers.range ?? "")?.[1] ?? 0)
+    const asked = request(API + req.url, { method: req.method, headers: { ...req.headers, host: new URL(API).host } }, async (answer) => {
+      res.writeHead(answer.statusCode, answer.headers)
+      const sound = /\/stream/.test(req.url)
+      if (sound && from > 0) await sleep(2500)
+      try {
+        for await (const chunk of answer) {
+          res.write(chunk)
+          if (sound && !from) await sleep(120)
+        }
+        res.end()
+      } catch { /* the window wants no more of it */ }
+    })
+    asked.on("error", () => res.destroy())
+    res.on("close", () => asked.destroy())
+    req.pipe(asked)
+  })
+  await new Promise((done, fail) => line.once("error", fail).listen(8014, "127.0.0.1", done))
+  try {
+    await page.addInitScript((address) => { window.__AURORA_BASE_URL__ = address }, "http://127.0.0.1:8014")
+    await page.reload()
+    await page.waitForFunction(() => window.__auroraTest !== undefined)
+    await page.evaluate(() => window.__auroraTest.settings.setState({ respectTrims: true }))
+    for (const [i, curve] of ["equalpower", "linear", "lagged", "overlap"].entries()) {
+      await setCrossfade(page, 2, curve)
+      await page.evaluate(() => window.__auroraTest.player.getState().setVolume(0.8))
+      await playQueue(page, [lib.get("len_20s.flac"), { ...lib.get("len_300s.flac"), start_time_ms: 250_000 + i * 1000 }])
+      await page.waitForFunction(() => window.__auroraTest.player.getState().queueIndex === 1, null, { timeout: 40_000 })
+      await page.waitForFunction(() => (window.Howler?._howls ?? []).some((h) => h._sounds.some((x) => x._node && !x._node.paused && x._node.currentTime > 250.3)), null, { timeout: 30_000 })
+      await sleep(2000)
+      const now = await sounds(page)
+      check(`late start, ${curve}: the next song is heard`, now.length === 1 && now[0].volume > 0.7 && now[0].at > 251, JSON.stringify(now))
+      await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    }
+  } finally {
+    line.close()
+    line.closeAllConnections()
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -5548,11 +5599,12 @@ const SCENARIOS = {
   "keep-played": keepPlayed,
   "online-sound": onlineSound,
   "find-all": findAll,
+  "late-start": lateStart,
 }
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
 const SECONDS = {
-  "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
+  "own-server": 71, "late-start": 75, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
   "youtube": 50, "online-sound": 45, "brought-in": 25, "keep-played": 15, "find-all": 35, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "own-lyrics": 12, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
