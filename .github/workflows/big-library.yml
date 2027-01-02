@@ -110,7 +110,8 @@ jobs:
         # now and then the download hangs, and would hold the run until its end
         run: |
           install() { timeout 300 npx playwright install --with-deps --only-shell chromium; }
-          install || install
+          # given up, it leaves its apt-get running, which would lock the second try out
+          install || { sudo pkill -x apt-get || true; sleep 5; sudo dpkg --configure -a; install; }
         working-directory: frontend
 
       - name: Install ffmpeg

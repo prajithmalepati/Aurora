@@ -1,6 +1,7 @@
 /* The scene lies below everything, so what scrolls over it hides it. Where it has to be seen all the same, over the rows
    that pass a page's head and behind a side panel, a copy of that part of it is shown there, made with every frame. */
 import { stage } from "./appStage"
+import { shrinker } from "./shrink"
 
 interface Place {
   x: number
@@ -18,45 +19,45 @@ export interface Pane {
   over: string
 }
 
-/** The picture of `from`, run together: made small in steps and large again in steps. In one step each its pixels would be
- *  seen as squares, that jump when a cover passes behind them. */
-function frost(sheets: HTMLCanvasElement[], from: HTMLCanvasElement, [x, y, w, h]: number[], place: Place, soft: number): HTMLCanvasElement {
-  const steps = [4, 2, 1, 2]
-  let last = from
-  let cut = [x, y, w, h]
-  steps.forEach((finer, i) => {
+/** The picture run together: made small in steps and large again in steps. In one step each its pixels would be seen as
+ *  squares, that jump when a cover passes behind them. The first step, from the scene, is night/shrink.ts. */
+const STEPS = [4, 2, 1, 2]
+const sizeOf = (place: Place, soft: number, finer: number) => [place.w, place.h].map((v) => Math.max(1, Math.ceil((v / soft) * finer)))
+
+function frost(sheets: HTMLCanvasElement[], picture: ImageData, place: Place, soft: number): HTMLCanvasElement {
+  let last: HTMLCanvasElement | null = null
+  STEPS.forEach((finer, i) => {
     const sheet = (sheets[i] ??= document.createElement("canvas"))
-    const [wide, high] = [place.w, place.h].map((v) => Math.max(1, Math.ceil((v / soft) * finer)))
+    const [wide, high] = last ? sizeOf(place, soft, finer) : [picture.width, picture.height]
     if (sheet.width !== wide) sheet.width = wide
     if (sheet.height !== high) sheet.height = high
     const paint = sheet.getContext("2d", { alpha: false })!
     paint.imageSmoothingQuality = "high"
-    paint.drawImage(last, cut[0], cut[1], cut[2], cut[3], 0, 0, wide, high)
+    if (last) paint.drawImage(last, 0, 0, last.width, last.height, 0, 0, wide, high)
+    else paint.putImageData(picture, 0, 0)
     last = sheet
-    cut = [0, 0, wide, high]
   })
-  return last
+  return last!
 }
 
 /** Keeps `canvas` the picture of what lies at `place()` of the window; null while it is not needed. */
 export function echo(canvas: HTMLCanvasElement, place: () => Place | null, pane?: Pane): () => void {
   const paint = canvas.getContext("2d", { alpha: false })
   let shown = false
-  const sheets: HTMLCanvasElement[] = []
-  // the scene's picture can only be read in the frame that drew it
-  const off = stage.onPicture((scene) => {
-    const at = paint && place()
-    if (shown !== !!at) canvas.toggleAttribute("data-live", (shown = !!at))
-    if (!at || !at.w || !at.h) return
-    const k = scene.width / window.innerWidth
-    const [x, y, w, h] = [at.x, at.y, at.w, at.h].map((v) => Math.round(v * k))
-    const [wide, high] = pane ? [at.w, at.h].map((v) => Math.ceil((v / pane.soft) * 4)) : [w, h]
+  const show = (now: boolean) => {
+    if (shown !== now) canvas.toggleAttribute("data-live", (shown = now))
+  }
+  const fit = (wide: number, high: number) => {
     if (canvas.width !== wide) canvas.width = wide
     if (canvas.height !== high) canvas.height = high
-    // a pane is the picture run together; the rest is taken as it is, pixel for pixel
-    paint.imageSmoothingEnabled = !!pane
-    if (!pane) return paint.drawImage(scene, x, y, w, h, 0, 0, wide, high)
-    const soft = frost(sheets, scene, [x, y, w, h], at, pane.soft)
+  }
+  let at: Place | null = null
+  const sheets: HTMLCanvasElement[] = []
+  const small = pane && shrinker((picture) => {
+    if (!paint || !at) return
+    const soft = frost(sheets, picture, at, pane.soft)
+    const { width: wide, height: high } = picture
+    fit(wide, high)
     paint.drawImage(soft, 0, 0, soft.width, soft.height, 0, 0, wide, high)
     paint.globalCompositeOperation = "darken"
     paint.fillStyle = pane.most
@@ -64,9 +65,27 @@ export function echo(canvas: HTMLCanvasElement, place: () => Place | null, pane?
     paint.globalCompositeOperation = "source-over"
     paint.fillStyle = pane.over
     paint.fillRect(0, 0, wide, high)
+    show(true)
+  })
+  // the scene's picture can only be read in the frame that drew it
+  const off = stage.onPicture((scene) => {
+    at = paint && place()
+    if (!at || !small) show(!!at)
+    if (!at || !at.w || !at.h) return
+    const k = scene.width / window.innerWidth
+    const [x, y, w, h] = [at.x, at.y, at.w, at.h].map((v) => Math.round(v * k))
+    if (small) {
+      const [wide, high] = sizeOf(at, pane.soft, STEPS[0])
+      return small.take(scene, [x, y, w, h], wide, high)
+    }
+    // pixel for pixel
+    fit(w, h)
+    paint!.imageSmoothingEnabled = false
+    paint!.drawImage(scene, x, y, w, h, 0, 0, w, h)
   })
   return () => {
     off()
+    small?.stop()
     canvas.removeAttribute("data-live")
   }
 }

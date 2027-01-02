@@ -7,6 +7,18 @@ vi.mock("../appStage", async () => {
   return { stage: new Stage({ position: () => 0, followLevels: () => () => {} }) }
 })
 
+/** what the graphics chip was asked to make small, and what hands the small picture over */
+const chip = vi.hoisted(() => ({ asked: [] as unknown[][], give: () => {}, stopped: false }))
+vi.mock("../shrink", () => ({
+  shrinker: (got: (picture: unknown) => void) => ({
+    take: (_: unknown, cut: number[], width: number, height: number) => {
+      chip.asked.push([cut, width, height])
+      chip.give = () => got({ width, height })
+    },
+    stop: () => (chip.stopped = true),
+  }),
+}))
+
 /** a canvas whose paint is written down */
 function sheet() {
   const marks = new Set<string>()
@@ -19,7 +31,7 @@ function sheet() {
     getContext: () => paint,
   } as unknown as HTMLCanvasElement
   const done: unknown[][] = []
-  const paint = { drawImage: (...a: unknown[]) => done.push(["draw", ...a.slice(1)]), fillRect: (...a: unknown[]) => done.push(["fill", paint.globalCompositeOperation, paint.fillStyle, ...a]), fillStyle: "", imageSmoothingQuality: "", globalCompositeOperation: "" }
+  const paint = { putImageData: (...a: unknown[]) => done.push(["put", ...a.slice(1)]), drawImage: (...a: unknown[]) => done.push(["draw", ...a.slice(1)]), fillRect: (...a: unknown[]) => done.push(["fill", paint.globalCompositeOperation, paint.fillStyle, ...a]), fillStyle: "", imageSmoothingQuality: "", globalCompositeOperation: "" }
   return { canvas, done }
 }
 
@@ -61,13 +73,18 @@ describe("echo", () => {
     const { canvas, done } = sheet()
     const off = echo(canvas, () => ({ x: 0, y: 16, w: 384, h: 600 }), { soft: 24, most: "gray", over: "red" })
     stage.picture(scene)
-    stage.picture(scene)
+    expect(chip.asked).toEqual([[[0, 32, 768, 1200], 64, 100]])
+    // what lies behind the page shows through until the first picture is here
+    expect(canvas.hasAttribute("data-live")).toBe(false)
+    chip.give()
+    expect(canvas.hasAttribute("data-live")).toBe(true)
     // never more than twice as large at once: a pixel would be seen as a square
     expect(steps.map((s) => s.canvas.width)).toEqual([64, 32, 16, 32])
-    expect(steps[0].done[0]).toEqual(["draw", 0, 32, 768, 1200, 0, 0, 64, 100])
+    expect(steps[0].done).toEqual([["put", 0, 0]])
     expect([canvas.width, canvas.height]).toEqual([64, 100])
     expect(done.slice(0, 3)).toEqual([["draw", 0, 0, 32, 50, 0, 0, 64, 100], ["fill", "darken", "gray", 0, 0, 64, 100], ["fill", "source-over", "red", 0, 0, 64, 100]])
     off()
+    expect(chip.stopped).toBe(true)
   })
 
   it("asks for a frame as soon as it is there", () => {
