@@ -28,6 +28,9 @@ export type Mode = "full" | "calm" | "off"
 /** what stands on the ground of a page: covers above its list, a wall of covers, or nothing */
 export type Ground = "covers" | "wall" | "none"
 
+/** The large picture of a cover that did not come is asked for again after this. */
+const AGAIN_MS = 5000
+
 /** what people may turn down or off in the look */
 export interface Look {
   pulse: "off" | "soft" | "strong"
@@ -1190,7 +1193,7 @@ export class Scene {
     this.wake()
   }
 
-  private async loadHero(cover: SceneCover, layer: HeroLayer): Promise<void> {
+  private async loadHero(cover: SceneCover, layer: HeroLayer, tries = 0): Promise<void> {
     const url = cover.heroUrl
     layer.lettered = !url
     // always a turn later, even with nothing to load: this is asked for in the middle of a frame
@@ -1202,6 +1205,8 @@ export class Scene {
     layer.tint = (this.byId.get(cover.id)?.palette ?? this.host.palette(picture)).c1
     layer.ok = this.heroNew = true
     this.wake()
+    const same = () => this.heroes.get(cover.id) === layer && cover.heroUrl === url
+    if (url && !image && tries < 2) this.host.later(() => same() && void this.loadHero(cover, layer, tries + 1), AGAIN_MS)
   }
 
   /** Hand the floor the covers there are to lie on the ground. */

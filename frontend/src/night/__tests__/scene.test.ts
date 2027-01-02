@@ -22,7 +22,8 @@ const queue = covers.map((c, i) => ({ id: i + 1, coverId: c.id, duration: 200 })
 function world(gpu = true) {
   let clock = 1000
   let frames: ((now: number) => void)[] = []
-  let timers: { at: number; run: () => void }[] = []
+  let timers: { id: number; at: number; run: () => void }[] = []
+  let timerIds = 0
   const drawn: RoomFrame[] = []
   const seen: SceneFrame[] = []
   const heroLayers: number[] = []
@@ -54,8 +55,11 @@ function world(gpu = true) {
     now: () => clock,
     frame: (callback) => frames.push(callback),
     cancelFrame: () => (frames = []),
-    later: (run, ms) => timers.push({ at: clock + ms, run }),
-    cancelLater: () => (timers = []),
+    later: (run, ms) => {
+      timers.push({ id: ++timerIds, at: clock + ms, run })
+      return timerIds
+    },
+    cancelLater: (id) => (timers = timers.filter((t) => t.id !== id)),
     createRoom: (_canvas, count, _layers, options) => {
       restore = () => options?.onRestore?.()
       capacities.push(count)
@@ -111,6 +115,25 @@ function world(gpu = true) {
 }
 
 describe("Scene", () => {
+  it("asks again for a large cover that did not come, and not without end", async () => {
+    const asked: string[] = []
+    const w = world()
+    let down = true
+    w.host.loadCover = async (url) => {
+      asked.push(url)
+      if (down) throw new Error("no answer")
+      return {} as CanvasImageSource
+    }
+    const times = () => asked.filter((url) => url === "h0").length
+    await w.run(1)
+    expect(times()).toBe(1)
+    await w.run(30)
+    expect(times()).toBe(3)
+    down = false
+    await w.run(20)
+    expect(times()).toBe(3)
+  })
+
   it("has the current song's colour for the controls after 200 things done in any order", async () => {
     const w = world()
     const lit = (url: string) => [1, (Number(url.slice(1)) % 10) / 10, (Number(url.slice(1)) % 7) / 7] as [number, number, number]
