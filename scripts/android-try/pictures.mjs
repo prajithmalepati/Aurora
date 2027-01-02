@@ -182,7 +182,7 @@ async function upright() {
   check("looking back says how long it was", (await page(`return /^You listened for \\d/.test(document.querySelector(".back-say")?.innerText ?? "")`)) === true)
   await picture("13b-looking-back")
   await back()
-  check("Back goes from there to the history", (await page(`return document.querySelector("h1")?.innerText`)) === "History")
+  check("Back goes from there to the history", !!(await until("the history", `return document.querySelector("h1")?.innerText === "History"`, 10)))
   await tap(".tab", "Settings", 3)
   await picture("14-settings")
   await tap(".tab", "Search", 2)
