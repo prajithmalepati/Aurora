@@ -111,7 +111,7 @@ jobs:
         run: |
           install() { timeout 300 npx playwright install --with-deps --only-shell chromium; }
           # given up, it leaves its apt-get running, which would lock the second try out
-          install || { sudo pkill -x apt-get; sleep 5; sudo dpkg --configure -a; install; }
+          install || { sudo pkill -x apt-get || true; sleep 5; sudo dpkg --configure -a; install; }
         working-directory: frontend
 
       - name: Install ffmpeg
