@@ -1,20 +1,14 @@
 /**
  * howlerEngine.ts — PlaybackEngine implementation on Howler.js (HTML5 Audio).
  *
- * This is the only file (besides howlerCompat.ts, which it wraps) that may
- * import Howler. The orchestrator talks exclusively to the PlaybackEngine
- * interface, so swapping in a native or Rust engine later is an import
- * change, not surgery.
- *
  * Buffering semantics here are coarse: HTML5 Audio gives no reliable
  * mid-track stall signal, so `buffering` is `true` from `load()` until the
- * first `play` (or a terminal error). Streaming engines (Phase 2+) emit
- * finer-grained transitions through the same event.
+ * first `play` (or a terminal error).
  */
 
 import { Howl } from "howler"
 import { CompositeEngine } from "@/lib/engines/compositeEngine"
-import { startWhenPlayable, resumeAudioContext, resetAudioNodeTime } from "@/lib/howlerCompat"
+import { startWhenPlayable, resumeAudioContext, resetAudioNodeTime, placeOf, seekHowl, setHowlVolume, workOff } from "@/lib/howlerCompat"
 import type {
   PlaybackEngine,
   PlaybackEvent,
@@ -94,6 +88,7 @@ class HowlerEngine implements PlaybackEngine {
     })
 
     howl.on("play", () => {
+      workOff(howl)
       this.emit("buffering", false)
       this.emit("play", undefined)
     })
@@ -137,12 +132,11 @@ class HowlerEngine implements PlaybackEngine {
   }
 
   seek(seconds: number): void {
-    this.howl?.seek(seconds)
+    if (this.howl) seekHowl(this.howl, seconds)
   }
 
   position(): number {
-    const pos = this.howl?.seek()
-    return typeof pos === "number" ? pos : 0
+    return this.howl ? placeOf(this.howl) : 0
   }
 
   duration(): number {
@@ -150,7 +144,7 @@ class HowlerEngine implements PlaybackEngine {
   }
 
   setVolume(volume: number): void {
-    this.howl?.volume(volume)
+    if (this.howl) setHowlVolume(this.howl, volume)
   }
 
   getVolume(): number {

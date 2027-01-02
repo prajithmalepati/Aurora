@@ -1,5 +1,5 @@
 /* Programs on this computer that bring new songs, while the user lets them ask for a look. */
-import { refresh } from "@/components/menu/actions"
+import { refresh } from "@/stores/refresh"
 import { followSetting, holdDoor, readDoor } from "@/lib/door"
 import { libraryChanged } from "@/mix/stale"
 

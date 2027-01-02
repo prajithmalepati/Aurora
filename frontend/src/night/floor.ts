@@ -39,6 +39,11 @@ export class Floor {
     return this.laps.some((l) => !Number.isNaN(l))
   }
 
+  /** this picture can lie on the ground without being copied again */
+  has(picture: string): boolean {
+    return this.held.includes(picture)
+  }
+
   /** Forget every picture and row: the graphics context is new. */
   reset(): void {
     this.held.fill(null)
@@ -72,6 +77,13 @@ export class Floor {
     }
     this.bag = []
     return copies
+  }
+
+  /** Another picture takes the layer of `was`, on every tile that shows it. Returns the layer, or -1 without one. */
+  swap(was: string, picture: string): number {
+    const layer = this.held.includes(picture) ? -1 : this.held.indexOf(was)
+    if (layer >= 0) this.held[layer] = picture
+    return layer
   }
 
   /** Deal the rows that need it after rolling `roll` units. Returns which changed. */

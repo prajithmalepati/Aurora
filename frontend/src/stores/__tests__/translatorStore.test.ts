@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
 
-const { useTranslatorStore, megabytes, LOOK_MS } = await import("../translatorStore")
+const { useTranslatorStore, megabytes, AGAIN_MS, LOOK_MS } = await import("../translatorStore")
 const { useSettingsStore } = await import("../settingsStore")
 
 type Reply = { state: string; done?: number; reason?: string } | "down"
@@ -33,6 +33,15 @@ describe("the files of a language", () => {
     await settle(LOOK_MS * 5)
     expect(asked).toEqual(["GET /translator"])
     expect(megabytes(japanese().download)).toBe("52\u00a0MB")
+  })
+  it("are asked about again where there was no answer, and the button for it comes then", async () => {
+    replies = ["down", { state: "absent" }]
+    await useTranslatorStore.getState().load()
+    expect(useTranslatorStore.getState()).toMatchObject({ known: true, languages: [] })
+    await settle(AGAIN_MS)
+    expect(japanese().state).toBe("absent")
+    await settle(AGAIN_MS * 3)
+    expect(asked).toHaveLength(2)
   })
   it("come in, are followed, and the words are shown then", async () => {
     replies = [{ state: "absent" }, { state: "loading", done: 0.1 }, { state: "loading", done: 0.6 }, { state: "ready" }]

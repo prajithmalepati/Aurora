@@ -6,6 +6,7 @@ import type { Server } from "@/types"
 import { ADD_SERVER, ADD_STORAGE } from "../serverAdd"
 import { ConnectServerRow, ConnectStorageRow, ServerRow } from "../ServerRows"
 import type { DrawnSetting } from "./useConnections"
+import { device } from "@/lib/android"
 
 const SERVER = { group: "connections", section: "Your music server", words: "server navidrome jellyfin second address gonic airsonic subsonic connect stream own" } as const
 const STORAGE = { group: "connections", section: "Cloud storage", words: "cloud storage webdav torbox real-debrid debrid nextcloud nas connect stream" } as const
@@ -25,8 +26,8 @@ export function useMusicServer(): DrawnSetting[] {
     ...rows(STORAGE, (s) => s.kind === "webdav"),
     { ...STORAGE, ...ADD_STORAGE, row: <ConnectStorageRow /> },
     ...(kept ? [{
-      ...KEPT, id: "kept", name: "Songs kept on this computer",
-      line: <KeptLine status={kept} />, control: <KeptLimit status={kept} />,
+      ...KEPT, id: "kept", name: `Songs kept on this ${device}`,
+      line: <KeptLine status={kept} />, control: <KeptLimit limit={kept.limit} onChange={(gb) => void useKept.getState().setLimit(gb)} />,
     }] : []),
   ]
 }

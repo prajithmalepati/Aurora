@@ -1,4 +1,5 @@
-//! The proxy a listener named, and the one place that puts it into a client.
+//! The proxy a listener named, and the one place where a client for requests is made: [`internet`] or a
+//! [`Client`] that is kept, and [`direct`]. Clippy refuses every other way (`clippy.toml`).
 //! With one set, a request goes through it or fails: there is no second try
 //! without it. Only this computer and the home network are asked directly.
 
@@ -81,6 +82,11 @@ impl Proxy {
     /// Without the sign-in.
     pub fn shown(&self) -> &str {
         &self.shown
+    }
+
+    /// With the sign-in, for a program that goes online for Aurora. Not to be put where others can read it.
+    pub fn for_program(&self) -> &str {
+        &self.address
     }
 
     pub fn signs_in(&self) -> bool {
@@ -175,8 +181,9 @@ fn route() -> (u64, Option<Route>) {
 
 /// Windows, when it judges a certificate, asks the issuer about it over the
 /// internet, and knows nothing of this proxy. So it is judged here: by the roots
-/// Mozilla trusts and those this computer does.
-#[cfg(windows)]
+/// Mozilla trusts and those this computer does. Android's own judge is written in
+/// Java and ends every secure connection of an app that has not set it up.
+#[cfg(any(windows, target_os = "android"))]
 fn roots() -> Vec<reqwest::Certificate> {
     static ROOTS: std::sync::OnceLock<Vec<reqwest::Certificate>> = std::sync::OnceLock::new();
     let roots = ROOTS.get_or_init(|| {
@@ -191,10 +198,25 @@ fn roots() -> Vec<reqwest::Certificate> {
     roots.clone()
 }
 
-/// The builder with the listener's proxy, if there is one. The last thing to do
-/// before a client is built: it replaces a resolver and every other proxy.
-pub fn on(builder: ClientBuilder) -> ClientBuilder {
-    with(builder, route().1)
+#[expect(clippy::disallowed_methods, reason = "behind the doors")]
+fn bare() -> ClientBuilder {
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(roots());
+    builder
+}
+
+/// The door to the internet, for one request: a client with these settings and
+/// the listener's proxy, if there is one. That comes last, as it replaces a
+/// resolver and every other proxy.
+pub fn internet(settings: impl FnOnce(ClientBuilder) -> ClientBuilder) -> reqwest::Result<reqwest::Client> {
+    with(settings(bare()), route().1).build()
+}
+
+/// The door to this computer and the home network: never through a proxy, the
+/// system's own included.
+pub fn direct() -> ClientBuilder {
+    bare().no_proxy()
 }
 
 fn with(builder: ClientBuilder, route: Option<Route>) -> ClientBuilder {
@@ -204,30 +226,38 @@ fn with(builder: ClientBuilder, route: Option<Route>) -> ClientBuilder {
     builder.no_proxy().proxy(proxy).dns_resolver(names)
 }
 
-/// As [`on`].
-pub fn on_blocking(builder: blocking::ClientBuilder) -> blocking::ClientBuilder {
-    let Some((proxy, names)) = route().1 else { return builder };
+/// As [`internet`], for a thread that may wait.
+pub(crate) fn internet_blocking(
+    settings: impl FnOnce(blocking::ClientBuilder) -> blocking::ClientBuilder,
+) -> reqwest::Result<blocking::Client> {
+    #[expect(clippy::disallowed_methods, reason = "behind the doors")]
+    let builder = settings(blocking::Client::builder());
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(roots());
+    let Some((proxy, names)) = route().1 else { return builder.build() };
     #[cfg(windows)]
     let builder = builder.tls_certs_only(roots());
-    builder.no_proxy().proxy(proxy).dns_resolver(names)
+    builder.no_proxy().proxy(proxy).dns_resolver(names).build()
 }
 
-/// A client that is kept. It is made anew after the setting has changed, so that
+type Settings = dyn Fn(ClientBuilder) -> ClientBuilder + Send + Sync;
+
+/// The door to the internet, for a client that is kept. It is made anew after the setting has changed, so that
 /// the next request takes the new way and no connection of the old one.
 pub struct Client {
-    plain: Box<dyn Fn() -> ClientBuilder + Send + Sync>,
+    settings: Box<Settings>,
     built: Mutex<(u64, reqwest::Client)>,
 }
 
 impl Client {
-    pub fn new(plain: impl Fn() -> ClientBuilder + Send + Sync + 'static) -> reqwest::Result<Self> {
-        let built = Mutex::new(Self::build(&plain)?);
-        Ok(Self { plain: Box::new(plain), built })
+    pub fn new(settings: impl Fn(ClientBuilder) -> ClientBuilder + Send + Sync + 'static) -> reqwest::Result<Self> {
+        let built = Mutex::new(Self::build(&settings)?);
+        Ok(Self { settings: Box::new(settings), built })
     }
 
-    fn build(plain: &dyn Fn() -> ClientBuilder) -> reqwest::Result<(u64, reqwest::Client)> {
+    fn build(settings: &dyn Fn(ClientBuilder) -> ClientBuilder) -> reqwest::Result<(u64, reqwest::Client)> {
         let (at, route) = route();
-        Ok((at, with(plain(), route).build()?))
+        Ok((at, with(settings(bare()), route).build()?))
     }
 
     /// For one request; not to be held on to.
@@ -235,7 +265,7 @@ impl Client {
         let mut built = self.built.lock().unwrap_or_else(|e| e.into_inner());
         let at = WAY.read().unwrap_or_else(|e| e.into_inner()).0;
         if built.0 != at {
-            *built = Self::build(&self.plain)?;
+            *built = Self::build(&self.settings)?;
         }
         Ok(built.1.clone())
     }
@@ -250,7 +280,7 @@ mod tests {
     fn windows_is_not_asked_to_judge_a_certificate() {
         let roots = super::roots();
         assert!(roots.len() > 100, "{}", roots.len());
-        assert!(reqwest::Client::builder().tls_certs_only(roots).build().is_ok());
+        assert!(super::bare().tls_certs_only(roots).build().is_ok());
     }
 
     fn address(typed: &str) -> Result<String, &'static str> {

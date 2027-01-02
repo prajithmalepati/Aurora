@@ -1,4 +1,5 @@
 //! GET /api/album-art/{filename}: the original file, or a small cached cover.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -16,6 +17,7 @@ use aurora_server::AppState;
 // uses its own file names.
 static DATA: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
     let dir = tempfile::tempdir().unwrap();
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
     // SAFETY: runs once, before any code in this binary reads the variable.
     unsafe { std::env::set_var("AURORA_DATA_DIR", dir.path()) };
     std::fs::create_dir_all(dir.path().join("album-art")).unwrap();

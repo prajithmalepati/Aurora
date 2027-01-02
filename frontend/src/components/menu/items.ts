@@ -1,9 +1,15 @@
-import type { About, Item, ItemId, Keeping, Target } from "./types"
+import { device } from "@/lib/android"
+import { displayArtist } from "@/lib/displayArtist"
+import type { About, Item, ItemId, Keeping, Target } from "@/lib/menuTarget"
+import type { Song } from "@/types"
 
 const LABELS: Record<ItemId, string> = {
   play: "Play",
   next: "Play next",
   queue: "Add to queue",
+  similar: "Play similar songs",
+  addToLibrary: "Add to library",
+  choose: "Choose on YouTube…",
   playlists: "Add to playlist",
   tags: "Tags",
   album: "Go to album",
@@ -22,7 +28,7 @@ const LABELS: Record<ItemId, string> = {
   show: "Show in list",
   delete: "Delete",
   deleteSongs: "Delete from library",
-  keep: "Keep on this computer",
+  keep: `Keep on this ${device}`,
   unkeep: "Stop keeping",
   reset: "Reset",
 }
@@ -50,34 +56,36 @@ const COLLECT: Wanted[] = ["playlists", "tags"]
 function groups(t: Target): Wanted[][] {
   switch (t.kind) {
     case "songs": {
+      if (t.guest) return [PLAY, ["addToLibrary", t.similar && "similar"]]
       const one = t.count === 1
       return [
         PLAY,
         COLLECT,
-        one ? places(t, t.onAlbumPage) : [],
-        ["edit", one && t.trim && t.local && "trim"],
-        [t.removeFromPlaylist && "removeFromPlaylist"],
+        [
+          one && t.similar && "similar",
+          ...(one ? places(t, t.onAlbumPage) : []),
+          "edit", one && t.online && "choose", one && t.trim && t.local && "trim",
+          t.removeFromPlaylist && "removeFromPlaylist",
+        ],
         [!t.server && "deleteSongs"],
       ]
     }
     case "queue":
       return [
         ["play", !t.current && "next"],
-        [t.up && "moveUp", t.down && "moveDown"],
-        COLLECT,
-        [t.show && "show", ...places(t)],
-        ["edit"],
-        [!t.current && "removeFromQueue"],
-        [!t.server && "deleteSongs"],
+        t.guest ? ["addToLibrary", t.similar && "similar"] : COLLECT,
+        t.guest ? [] : [t.similar && "similar", t.show && "show", ...places(t), "edit", t.online && "choose"],
+        [t.up && "moveUp", t.down && "moveDown", !t.current && "removeFromQueue"],
+        [!t.server && !t.guest && "deleteSongs"],
       ]
     case "album":
-      return [PLAY, COLLECT, places(t, t.onAlbumPage), keeping(t)]
+      return [PLAY, COLLECT, [...places(t, t.onAlbumPage), ...keeping(t)]]
     case "folder":
       return [PLAY, COLLECT, ["folder", "makePlaylists"]]
     case "playlist":
       return [
         t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [],
-        ["edit", !!t.missing && "saveMissing"], keeping(t), ["delete"],
+        ["edit", !!t.missing && "saveMissing", ...keeping(t)], ["delete"],
       ]
     case "smart":
       return [PLAY, COLLECT, ["editInMix", "rename"], ["delete"]]
@@ -100,3 +108,29 @@ export function itemsFor(target: Target): Item[][] {
 /** "3 songs" above the menu, where it works on several at once. */
 export const headingFor = (target: Target) =>
   target.kind === "songs" && target.count > 1 ? `${target.count} songs` : null
+
+const plural = (n: number) => `${n} song${n === 1 ? "" : "s"}`
+const lastOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+
+/** What stands at the top of the menu: the name of what it is about, and a line that says more. */
+export function headOf(target: Exclude<Target, { kind: "setting" }>, song?: Song): { name: string; line?: string } {
+  switch (target.kind) {
+    case "songs":
+      if (target.count > 1) return { name: plural(target.count) }
+      return song ? { name: song.title, line: displayArtist(song) } : { name: target.album ?? "", line: target.artist ?? undefined }
+    case "queue":
+      return song ? { name: song.title, line: displayArtist(song) } : { name: "" }
+    case "album":
+      return { name: target.name, line: target.albumBy ?? undefined }
+    case "playlist":
+      return { name: target.name, line: plural(target.count) }
+    case "smart":
+      return { name: target.sp.name, line: "Smart playlist" }
+    case "folder":
+      return { name: lastOf(target.path), line: "Folder" }
+    case "tag":
+      return { name: target.name, line: "Tag" }
+    case "artist":
+      return { name: target.name, line: "Artist" }
+  }
+}

@@ -1,4 +1,4 @@
-//! Folders router — ported from the Python backend.
+//! Folders router.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;

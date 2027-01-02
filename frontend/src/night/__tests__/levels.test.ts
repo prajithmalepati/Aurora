@@ -1,12 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { calm, calmAt, decodeLevels, levelsAt, loadLevels } from "../levels"
+import { describe, expect, it } from "vitest"
+import { calm, calmAt, decodeLevels, levelsAt } from "../levels"
 
 const base64 = (bytes: number[]) => Buffer.from(bytes).toString("base64")
-const reply = (status: number, body?: unknown) => new Response(JSON.stringify(body ?? {}), { status })
-const ok = (bytes: number[]) =>
-  reply(200, { data: { hz: 25, frames: bytes.length / 3, levels: base64(bytes) }, message: "ok" })
-
-afterEach(() => vi.unstubAllGlobals())
 
 describe("decodeLevels", () => {
   it("decodes base64 to bytes", () => {
@@ -56,6 +51,16 @@ describe("levelsAt", () => {
     expect(seen.size).toBeGreaterThan(5)
   })
 
+  it("goes over into the gentle motion where the song has not come yet, without a step", () => {
+    const loud = Array.from({ length: 25 * 10 * 3 }, () => 255)
+    const coming = decodeLevels(25, 250, base64(loud), true)
+    expect(levelsAt(coming, 8.9)).toEqual([1, 1, 1, 1])
+    expect(levelsAt(coming, 10.5)).toEqual(levelsAt(null, 10.5))
+    for (let t = 8; t < 12; t += 0.02) {
+      expect(Math.abs(levelsAt(coming, t)[0] - levelsAt(coming, t + 0.02)[0])).toBeLessThan(0.03)
+    }
+  })
+
   it("writes into the array it is given", () => {
     const out: [number, number, number, number] = [9, 9, 9, 9]
     expect(levelsAt(levels, 0, out)).toBe(out)
@@ -77,46 +82,5 @@ describe("calm", () => {
 
   it("is finite for a song of no length", () => {
     expect([...calm(null, 0)].every(Number.isFinite)).toBe(true)
-  })
-})
-
-describe("loadLevels", () => {
-  it("reads the contract and asks once per song", async () => {
-    const fetch = vi.fn(async () => ok([1, 2, 3]))
-    vi.stubGlobal("fetch", fetch)
-    const levels = await loadLevels(1)
-    expect([...levels!.data]).toEqual([1, 2, 3])
-    await loadLevels(1)
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(String((fetch.mock.calls[0] as unknown[])[0])).toContain("/api/songs/1/levels")
-  })
-
-  it("treats 404 as no data, and remembers it", async () => {
-    const fetch = vi.fn(async () => reply(404))
-    vi.stubGlobal("fetch", fetch)
-    expect(await loadLevels(2)).toBeNull()
-    expect(await loadLevels(2)).toBeNull()
-    expect(fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it("asks again after a failure", async () => {
-    const fetch = vi.fn(async () => reply(500))
-    vi.stubGlobal("fetch", fetch)
-    expect(await loadLevels(3)).toBeNull()
-    expect(await loadLevels(3)).toBeNull()
-    expect(fetch).toHaveBeenCalledTimes(2)
-  })
-
-  it("keeps the 12 most recently used songs", async () => {
-    const fetch = vi.fn(async () => ok([0, 0, 0]))
-    vi.stubGlobal("fetch", fetch)
-    for (let id = 100; id < 112; id++) await loadLevels(id)
-    await loadLevels(100) // used again, so 101 is now the oldest
-    await loadLevels(112)
-    fetch.mockClear()
-    await loadLevels(100)
-    expect(fetch).not.toHaveBeenCalled()
-    await loadLevels(101)
-    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })

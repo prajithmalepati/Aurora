@@ -1,9 +1,10 @@
 /* The notice the GPL asks every changed version to keep (section 5d). */
 import { useState } from "react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { OutLink } from "@/components/ui/OutLink"
+import { OUTSIDE } from "@/lib/outside"
 import { readLicences } from "./readLicences"
 
-const SOURCE = "https://github.com/prajithmalepati/Aurora"
 const TITLE = "Licenses of the parts Aurora uses"
 const LINK = "w-fit cursor-pointer text-[13px] font-medium"
 const lit = { color: "var(--night-lit)" }
@@ -17,7 +18,7 @@ export function LicenceNotice() {
     try {
       setList(await readLicences())
     } catch {
-      setList(`This build has no list. It is made when an installer is built: see ${SOURCE}`)
+      setList(`This build has no list. It is made when an installer is built: see ${OUTSIDE.aurora}`)
     }
   }
 
@@ -26,9 +27,9 @@ export function LicenceNotice() {
       <p className="text-[13px]" style={{ color: "var(--text-2)" }}>
         Aurora © 2026 Prajith Malepati. Free software under the GNU GPL, version 3 or later. No warranty.
       </p>
-      <a href={SOURCE} target="_blank" rel="noopener noreferrer" className={LINK} style={lit}>
+      <OutLink to="aurora" className={LINK} style={lit}>
         Source code
-      </a>
+      </OutLink>
       <button type="button" onClick={show} className={`${LINK} border-0 bg-transparent p-0`} style={lit}>
         {TITLE}
       </button>

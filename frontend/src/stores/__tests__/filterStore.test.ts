@@ -15,7 +15,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useTagStore } from "@/stores/tagStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { api } from "@/lib/api"
-import type { FilterResult, ApiResponse } from "@/types"
+import type { ApiResponse, Song } from "@/types"
 
 // ─── mocks ──────────────────────────────────────────────────────────────────
 
@@ -34,7 +34,7 @@ vi.mock("@/lib/toast", () => ({
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
-function filterResult(overrides: Partial<FilterResult> = {}): FilterResult {
+function filterResult(overrides: Partial<Song> = {}): Song {
   return {
     id: overrides.id ?? 1,
     title: overrides.title ?? "Test Song",
@@ -117,45 +117,6 @@ describe("filterStore", () => {
     })
   })
 
-  // ── appendTerm ───────────────────────────────────────────────────────────
-
-  describe("appendTerm", () => {
-    it("sets term directly when query is empty", () => {
-      useFilterStore.getState().appendTerm("rock")
-      expect(useFilterStore.getState().query).toBe("rock")
-    })
-
-    it("auto-inserts AND when last token is a regular term", () => {
-      useFilterStore.getState().setQuery("rock")
-      useFilterStore.getState().appendTerm("roll")
-      expect(useFilterStore.getState().query).toBe("rock AND roll")
-    })
-
-    it("does not insert AND when last token is AND", () => {
-      useFilterStore.getState().setQuery("rock AND")
-      useFilterStore.getState().appendTerm("roll")
-      expect(useFilterStore.getState().query).toBe("rock AND roll")
-    })
-
-    it("does not insert AND when last token is OR", () => {
-      useFilterStore.getState().setQuery("rock OR")
-      useFilterStore.getState().appendTerm("roll")
-      expect(useFilterStore.getState().query).toBe("rock OR roll")
-    })
-
-    it("does not insert AND when last token is NOT", () => {
-      useFilterStore.getState().setQuery("rock NOT")
-      useFilterStore.getState().appendTerm("pop")
-      expect(useFilterStore.getState().query).toBe("rock NOT pop")
-    })
-
-    it("does not insert AND when last token is (", () => {
-      useFilterStore.getState().setQuery("rock AND (")
-      useFilterStore.getState().appendTerm("pop")
-      expect(useFilterStore.getState().query).toBe("rock AND ( pop")
-    })
-  })
-
   // ── setIsQuickTagView ────────────────────────────────────────────────────
 
   describe("setIsQuickTagView", () => {
@@ -183,7 +144,7 @@ describe("filterStore", () => {
     })
 
     it("sets loading true during request", async () => {
-      let resolvePost!: (v: ApiResponse<FilterResult[]>) => void
+      let resolvePost!: (v: ApiResponse<Song[]>) => void
       vi.mocked(api.post).mockReturnValue(new Promise((r) => (resolvePost = r)))
 
       useFilterStore.setState({ query: "rock" })
@@ -258,42 +219,6 @@ describe("filterStore", () => {
       await useFilterStore.getState().executeFilter()
 
       expect(useFilterStore.getState().error).toBe("Unknown error")
-    })
-  })
-
-  // ── shuffleFilter ────────────────────────────────────────────────────────
-
-  describe("shuffleFilter", () => {
-    it("does nothing when query is empty", async () => {
-      await useFilterStore.getState().shuffleFilter()
-      expect(api.post).not.toHaveBeenCalled()
-    })
-
-    it("returns results in shuffled order", async () => {
-      const results = [
-        filterResult({ id: 1 }),
-        filterResult({ id: 2 }),
-        filterResult({ id: 3 }),
-      ]
-      vi.mocked(api.post).mockResolvedValue({ data: results, message: "ok" })
-
-      useFilterStore.setState({ query: "rock" })
-      await useFilterStore.getState().shuffleFilter()
-
-      const state = useFilterStore.getState()
-      // Same songs, possibly different order
-      expect(state.results.map((s) => s.id).sort()).toEqual([1, 2, 3])
-      expect(state.resultsVersion).toBe(1)
-    })
-
-    it("sets error on failure", async () => {
-      vi.mocked(api.post).mockRejectedValue(new Error("bad query"))
-
-      useFilterStore.setState({ query: "bad query" })
-      await useFilterStore.getState().shuffleFilter()
-
-      expect(useFilterStore.getState().error).toBeTruthy()
-      expect(useFilterStore.getState().results).toEqual([])
     })
   })
 

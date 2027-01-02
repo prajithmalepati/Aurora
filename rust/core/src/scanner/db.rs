@@ -1,4 +1,4 @@
-//! Scanner DB operations — ported from Python `file_scanner.py`.
+//! Scanner DB operations.
 //!
 //! `scan_folder`: recursive walk, filter by supported extensions, skip symlinks.
 //! `replace_song`: gives a song a better file; its row stays.
@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 
+use super::artists::cut;
 use super::crash_guard::{scanning_dir, ReadGuard};
 use super::folder_playlists::ScanFolders;
 use super::remote::Art;
@@ -23,7 +24,6 @@ use crate::db::queries::chrono_now;
 use crate::paths;
 
 /// Supported audio file extensions (lowercase, with dot).
-/// Matches Python `AUDIO_EXTENSIONS` exactly.
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".wma", ".aac", ".aiff", ".ape", ".wv",
 ];
@@ -121,13 +121,21 @@ pub enum ScanProgress {
     Error { message: String },
 }
 
+/// The folder Aurora makes for the songs it keeps itself. Wherever it is, nothing in it is one of the listener's files.
+pub const KEPT_FOLDER: &str = "Aurora kept songs";
+
+/// Whether something lies in the folder of the songs Aurora keeps itself.
+pub fn is_kept_by_aurora(path: &Path) -> bool {
+    path.iter().any(|part| part == KEPT_FOLDER)
+}
+
 /// Walk a folder recursively, skipping symlinks, collecting audio files.
 /// Returns paths to files matching SUPPORTED_EXTENSIONS.
-/// Returns empty vec if folder doesn't exist (matches Python behavior).
+/// Returns empty vec if folder doesn't exist.
 pub fn walk_audio_files(folder_path: &str) -> Result<Vec<PathBuf>> {
     let root = Path::new(folder_path);
-    if !root.exists() || !root.is_dir() {
-        return Ok(Vec::new()); // match Python: rglob on nonexistent = empty
+    if !root.is_dir() || is_kept_by_aurora(root) {
+        return Ok(Vec::new());
     }
 
     let mut results = Vec::new();
@@ -145,7 +153,9 @@ fn walk_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
         if kind.is_dir() {
-            walk_recursive(&path, out);
+            if entry.file_name() != KEPT_FOLDER {
+                walk_recursive(&path, out);
+            }
         } else if kind.is_file() && is_supported(&path) {
             out.push(path);
         }
@@ -350,7 +360,6 @@ const SCAN_BATCH_SIZE: usize = 50;
 /// failing batch is rolled back and the error is returned.
 ///
 /// Returns a detailed summary.
-#[allow(clippy::collapsible_if)]
 pub fn import_scanned_songs(
     conn: &Connection,
     folder_path: &str,
@@ -364,7 +373,6 @@ pub fn import_scanned_songs(
 
 /// Same as [`import_scanned_songs`], with [`ImportOptions`]. Folder playlists
 /// that exist, or that a watched folder asks for, are kept up either way.
-#[allow(clippy::collapsible_if)]
 pub fn import_scanned_songs_opts(
     conn: &Connection,
     folder_path: &str,
@@ -537,51 +545,51 @@ pub fn import_scanned_songs_opts(
 
     // Optional playlist creation/population
     let ordered_ids = dedup_preserve_order(&playlist_song_ids);
-    if let Some(pl_name) = playlist_name {
-        if !ordered_ids.is_empty() {
-            let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            let existing_playlist = conn
-                .query_row(
-                    "SELECT id FROM playlists WHERE name = ?1",
-                    [pl_name],
+    if let Some(pl_name) = playlist_name
+        && !ordered_ids.is_empty()
+    {
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let existing_playlist = conn
+            .query_row(
+                "SELECT id FROM playlists WHERE name = ?1",
+                [pl_name],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+
+        let smart = match existing_playlist {
+            Some(pid) => {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM smart_playlist_definitions WHERE playlist_id = ?1",
+                    [pid],
                     |row| row.get::<_, i64>(0),
-                )
-                .optional()?;
-
-            let smart = match existing_playlist {
-                Some(pid) => {
-                    conn.query_row(
-                        "SELECT COUNT(*) FROM smart_playlist_definitions WHERE playlist_id = ?1",
-                        [pid],
-                        |row| row.get::<_, i64>(0),
-                    )? > 0
-                }
-                None => false,
-            };
-            if smart {
-                println!("Scan: playlist '{pl_name}' is a smart playlist; not adding songs to it");
-                tx.commit()?;
-            } else {
-            let playlist_id = if let Some(pid) = existing_playlist {
-                pid
-            } else {
-                conn.execute(
-                    "INSERT INTO playlists (name, created_at, updated_at) VALUES (?1, ?2, ?3)",
-                    rusqlite::params![pl_name, now, now],
-                )?;
-                conn.last_insert_rowid()
-            };
-
-            let end = crate::db::waiting::end_of(conn, playlist_id)?;
-
-            for (i, song_id) in ordered_ids.iter().enumerate() {
-                conn.execute(
-                    "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![playlist_id, song_id, end + i as i64, now],
-                )?;
+                )? > 0
             }
+            None => false,
+        };
+        if smart {
+            println!("Scan: playlist '{pl_name}' is a smart playlist; not adding songs to it");
             tx.commit()?;
-            }
+        } else {
+        let playlist_id = if let Some(pid) = existing_playlist {
+            pid
+        } else {
+            conn.execute(
+                "INSERT INTO playlists (name, created_at, updated_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![pl_name, now, now],
+            )?;
+            conn.last_insert_rowid()
+        };
+
+        let end = crate::db::waiting::end_of(conn, playlist_id)?;
+
+        for (i, song_id) in ordered_ids.iter().enumerate() {
+            conn.execute(
+                "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![playlist_id, song_id, end + i as i64, now],
+            )?;
+        }
+        tx.commit()?;
         }
     }
 
@@ -595,7 +603,7 @@ pub fn import_scanned_songs_opts(
         }
     }
 
-    // Send done event (after commit, matching Python order)
+    // Send done event (after commit)
     if let Some(cb) = progress_cb {
         let errors_json: Vec<serde_json::Value> = result
             .errors
@@ -638,6 +646,8 @@ pub(super) struct Namesake {
 
 /// All rows with this title and artist, the flagged ones first. A song of the
 /// user's server has no file, so no file on disk can stand for it.
+/// Up to 2.3 a row had the first artist only, and since version 17 the names
+/// one by one until its file is read again: both are this artist too.
 pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlite::Result<Vec<Namesake>> {
     // by the words shown, and by the words of the file where a person typed others
     let columns = format!(
@@ -650,15 +660,17 @@ pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlit
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT * FROM (
            SELECT {columns} FROM songs
-            WHERE title = ?1 AND artist = ?2 AND source NOT LIKE 'server:%'
+            WHERE title = ?1 AND artist IN (?2, ?3, ?4) AND source NOT LIKE 'server:%' AND missing_since IS NOT 'heard'
            UNION
            SELECT {columns} FROM songs
-            WHERE user_edits IS NOT NULL AND {} = ?1 AND {} = ?2 AND source NOT LIKE 'server:%'
+            WHERE user_edits IS NOT NULL AND {} = ?1 AND {} IN (?2, ?3, ?4) AND source NOT LIKE 'server:%' AND missing_since IS NOT 'heard'
          ) ORDER BY missing_since IS NULL, id",
         edits::said("title"),
         edits::said("artist")
     ))?;
-    let rows = stmt.query_map([title, artist], |row| {
+    let names = cut(artist);
+    let before = [names.first().cloned().unwrap_or_default(), names.join(", ")];
+    let rows = stmt.query_map([title, artist, &before[0], &before[1]], |row| {
         Ok(Namesake {
             id: row.get(0)?,
             path: row.get(1)?,
@@ -804,7 +816,6 @@ fn duplicate_of<'a>(rows: &'a [Namesake], file: &ScannedMetadata, scan_prefix: &
 /// Runs inside the caller's batch transaction. Returns whether the song is new
 /// to the file's folder: just added, or there by a better copy from now on.
 /// `art_path` is the name of the file's cover, saved already.
-#[allow(clippy::collapsible_if)]
 fn import_one(
     conn: &Connection,
     metadata: &ScannedMetadata,
@@ -828,14 +839,14 @@ fn import_one(
         .optional()?;
 
     if let Some(existing_id) = exact {
-        // F6: the file changed → update in place + count as imported
+        // the file changed → update in place + count as imported
         if art_path.is_some() {
             result.art_extracted += 1;
         }
 
         update_song_in_place(conn, existing_id, metadata, art_path, now)?;
 
-        // F6: count as imported, push full song JSON with existing id
+        // count as imported, push full song JSON with existing id
         result.imported += 1;
         let song_json = song_json_from_metadata(metadata, existing_id);
         result.songs.push(song_json);
@@ -951,21 +962,18 @@ fn import_one(
 
 /// Save album art bytes to the art directory.
 /// Returns the saved filename or None.
-/// Uses real SHA-1 (matching Python hashlib.sha1) for content-addressed dedup.
-/// Extension matches Python: "png" if PNG magic bytes, else "jpg".
+/// The name is the SHA-1 of the picture, so the same one is stored once.
 pub(super) fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     let art_bytes = art_bytes?;
 
     let art_dir = paths::ALBUM_ART_DIR.clone();
     std::fs::create_dir_all(&art_dir).ok()?;
 
-    // F4: Real SHA-1 — matches Python hashlib.sha1(art_data).hexdigest()
     use sha1::{Digest, Sha1};
     let mut hasher = Sha1::new();
     hasher.update(art_bytes);
     let hash = crate::hex(&hasher.finalize());
 
-    // Extension: match Python logic — "png" if PNG magic bytes, else "jpg"
     let ext = if art_bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
         "png"
     } else {
@@ -1098,7 +1106,7 @@ fn set_recording(conn: &Connection, id: i64, metadata: &ScannedMetadata) -> rusq
 }
 
 /// Build a full JSON song representation from metadata (for SSE streaming).
-/// Matches Python's full metadata dict shape. Omits bleed_thumb (raw bytes).
+/// Omits bleed_thumb (raw bytes).
 fn song_json_from_metadata(metadata: &ScannedMetadata, song_id: i64) -> serde_json::Value {
     serde_json::json!({
         "id": song_id,
@@ -1241,6 +1249,17 @@ mod tests {
     }
 
     #[test]
+    fn songs_aurora_keeps_itself_are_none_of_the_listeners() {
+        let tmp = tempfile::tempdir().unwrap();
+        let kept = tmp.path().join("Indie").join(KEPT_FOLDER);
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("a.wav"), create_minimal_wav()).unwrap();
+        std::fs::write(tmp.path().join("Indie").join("b.wav"), create_minimal_wav()).unwrap();
+        assert_eq!(walk_audio_files(tmp.path().to_str().unwrap()).unwrap().len(), 1);
+        assert_eq!(walk_audio_files(kept.to_str().unwrap()).unwrap().len(), 0);
+    }
+
+    #[test]
     fn test_walk_audio_files_skips_symlinks() {
         let tmp = tempfile::tempdir().unwrap();
         let wav_path = tmp.path().join("real.wav");
@@ -1308,7 +1327,6 @@ mod tests {
         assert!(result.is_none());
     }
 
-    /// F7: chrono_now() format matches Python datetime.now(timezone.utc).isoformat()
     #[test]
     fn test_chrono_now_format() {
         let now = crate::db::queries::chrono_now();
@@ -1371,7 +1389,7 @@ mod tests {
         assert_eq!((r2.skipped_exact, r2.imported), (1, 0));
     }
 
-    /// F5: Done event has errors as list.
+    /// Done event has errors as list.
     #[test]
     fn test_done_event_shape() {
         use crate::db::open_memory;
@@ -1431,7 +1449,7 @@ mod tests {
         assert!(last.len() < 2000, "{} bytes", last.len());
     }
 
-    /// F6: mtime-changed update counts as imported.
+    /// mtime-changed update counts as imported.
     #[test]
     fn test_mtime_update_counts_as_imported() {
         use crate::db::open_memory;
@@ -1520,6 +1538,16 @@ mod tests {
     fn a_server_song_is_nobodys_namesake() {
         let (conn, _tmp, meta) = server_row_and_file();
         assert!(namesakes(&conn, &meta.title, &meta.artist).unwrap().is_empty());
+    }
+
+    /// Its row has "Ava" from 2.3, or "Ava, Ben" since the upgrade; its file says "Ava & Ben".
+    #[test]
+    fn a_song_named_as_before_is_still_known_by_its_file() {
+        let (conn, _tmp, meta) = server_row_and_file();
+        for (row, known) in [("Ava", 1), ("Ava, Ben", 1), ("Ava & Ben", 1), ("Ben", 0)] {
+            conn.execute("UPDATE songs SET source = 'local_scan', artist = ?1", [row]).unwrap();
+            assert_eq!(namesakes(&conn, &meta.title, "Ava & Ben").unwrap().len(), known, "{row}");
+        }
     }
 
     #[test]

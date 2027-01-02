@@ -1,9 +1,11 @@
 //! Lists kept on this computer: `/api/kept`.
 
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use aurora_core::db::kept as db;
+use aurora_core::db::queries::list_watched_folders;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -16,11 +18,13 @@ use super::envelope;
 use crate::AppState;
 use crate::kept;
 
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/kept", get(show).post(keep))
         .route("/api/kept/offer", get(offer))
         .route("/api/kept/limit", put(limit))
+        .route("/api/kept/played", get(played).put(keep_played))
+        .route("/api/kept/played/place", put(place))
         .route("/api/kept/songs/{song_id}", get(copy))
         .route("/api/kept/{id}", delete(stop))
 }
@@ -31,7 +35,6 @@ fn failed(what: &str) -> Response {
 
 const UNREAD: &str = "The library could not be read";
 
-#[allow(clippy::result_large_err)]
 fn db_path(state: &AppState) -> Result<PathBuf, Response> {
     state.db_path.clone().ok_or_else(|| failed("There is no data folder"))
 }
@@ -140,4 +143,60 @@ async fn limit(State(state): State<Arc<AppState>>, Json(body): Json<Limit>) -> R
         return failed("The limit could not be saved");
     }
     show(State(state)).await
+}
+
+/// GET /api/kept/played — whether songs of a source Aurora brings along are saved once they have played, and which are.
+async fn played(State(state): State<Arc<AppState>>) -> Response {
+    let db_path = match db_path(&state) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    match kept::played::status(&state, &db_path, &state.addon_state.sources.ids()).await {
+        Ok(status) => envelope::ok(json!(status), "ok").into_response(),
+        Err(_) => failed(UNREAD),
+    }
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    on: bool,
+}
+
+/// PUT /api/kept/played — `{"on": bool}`. Switched off, no more are saved.
+async fn keep_played(State(state): State<Arc<AppState>>, Json(body): Json<Switch>) -> Response {
+    let db_path = match db_path(&state) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let music = if body.on { most_music(&state).await } else { None };
+    let done = tokio::task::spawn_blocking(move || kept::played::switch(&db_path, body.on, music)).await;
+    if !matches!(done, Ok(Ok(()))) {
+        return failed("This could not be saved");
+    }
+    played(State(state)).await
+}
+
+/// The listener's folder with the most songs.
+async fn most_music(state: &AppState) -> Option<PathBuf> {
+    let folders = list_watched_folders(&*state.conn.lock().await).ok()?;
+    let largest = folders.iter().max_by_key(|folder| folder["song_count"].as_i64())?;
+    largest["folder_path"].as_str().map(PathBuf::from)
+}
+
+#[derive(Deserialize)]
+struct Place {
+    path: PathBuf,
+}
+
+/// PUT /api/kept/played/place — `{"path": "…"}`: Aurora's folder for these songs is made there, and the files move.
+async fn place(State(state): State<Arc<AppState>>, Json(body): Json<Place>) -> Response {
+    let db_path = match db_path(&state) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    match tokio::task::spawn_blocking(move || kept::played::move_to(&db_path, &body.path)).await {
+        Ok(Ok(())) => played(State(state)).await,
+        Ok(Err(e)) if e.kind() == ErrorKind::NotFound => envelope::bad_request("Aurora cannot write in this folder").into_response(),
+        _ => failed("The songs could not be moved. They are where they were."),
+    }
 }

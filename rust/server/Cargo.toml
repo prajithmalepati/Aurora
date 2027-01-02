@@ -4,7 +4,9 @@ version = "0.1.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.100"
-default-run = "aurora_server"
+
+[lints]
+workspace = true
 
 [dependencies]
 aurora_core = { path = "../core" }
@@ -15,7 +17,6 @@ serde_json = "1"
 tower-http = { version = "0.7", features = ["cors"] }
 anyhow = "1"
 thiserror = "2"
-dirs = "7"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 async-stream = "0.3"
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -30,6 +31,13 @@ flate2 = "1"
 getrandom = "0.4"
 notify = "9"
 notify-debouncer-mini = "0.8"
+
+# what ends the program that was started together with those it started: see `Family` in routes/sources/yt_dlp.rs
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 aurora_core = { path = "../core", features = ["test-utils"] }

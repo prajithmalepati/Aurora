@@ -7,8 +7,10 @@ import { Input } from "@/components/ui/input"
 import { Choice, Slider } from "@/components/settings/controls"
 import { Curves } from "@/components/settings/Curves"
 import { FadePicture } from "@/components/settings/FadePicture"
+import { onAndroid } from "@/lib/android"
 import "@/components/settings/settings.css"
-import { api, dataUrlToBlob, getBaseUrl, withToken } from "@/lib/api"
+import { api, dataUrlToBlob } from "@/lib/api"
+import { playlistPicture } from "@/lib/playlistImage"
 import { toast } from "@/lib/toast"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -22,9 +24,6 @@ interface EditPlaylistDialogProps {
   fallback: React.ReactNode
   onClose: () => void
 }
-
-const pictureOf = (p: Playlist) =>
-  p.image_url ? withToken(`${getBaseUrl()}${p.image_url}?v=${encodeURIComponent(p.updated_at || "")}`) : null
 
 /** The picture: large, a press changes it. */
 function Cover({ image, fallback, onChange }: { image: string | null; fallback: React.ReactNode; onChange: (image: string | null) => void }) {
@@ -114,7 +113,7 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
   const [was] = useState(() => {
     const s = useSettingsStore.getState()
     return {
-      image: pictureOf(playlist),
+      image: playlistPicture(playlist),
       fade: fadeDraft(playlist, { enabled: s.crossfadeEnabled, duration: s.crossfadeDuration, curve: s.crossfadeCurve }),
     }
   })
@@ -125,7 +124,7 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
   const [fade, setFade] = useState(was.fade)
   const [saving, setSaving] = useState(false)
 
-  const save = async (e: React.FormEvent) => {
+  const save = async (e: React.SubmitEvent) => {
     e.preventDefault()
     if (!name.trim()) return void toast.error("Name is required")
     setSaving(true)
@@ -174,7 +173,7 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
             </div>
           </div>
 
-          <BetweenSongs draft={fade} onChange={setFade} />
+          {!onAndroid && <BetweenSongs draft={fade} onChange={setFade} />}
 
           <DialogFooter className="pl-foot">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>

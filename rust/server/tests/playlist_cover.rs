@@ -1,4 +1,5 @@
 //! The cover of a playlist: a new one takes the place of the old one whole, or not at all.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 
@@ -14,6 +15,7 @@ use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 // One folder for every test of this file, so each has a playlist id of its own.
 static COVERS: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
     let dir = tempfile::tempdir().unwrap();
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
     // SAFETY: runs once, before any code in this binary reads the variable.
     unsafe { std::env::set_var("AURORA_PLAYLIST_IMAGES_DIR", dir.path()) };
     dir

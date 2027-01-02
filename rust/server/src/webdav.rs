@@ -249,7 +249,7 @@ async fn folder_covers(
         let Some(art) = art else { continue };
         let conn = db.lock().await;
         // each on its own would wait for the disk
-        let tx = stored(servers::write_tx(&conn).map_err(Into::into))?;
+        let tx = stored(aurora_core::db::write_tx(&conn).map_err(Into::into))?;
         for id in songs {
             stored(servers::set_art(&tx, id, &art))?;
         }
@@ -366,7 +366,7 @@ async fn share_covers(db: &Mutex<Connection>, server_id: i64) -> Result<(), Fail
     let key = |c: &Cover| (folder_of(&c.path).to_string(), c.album.clone());
     let with: HashMap<_, i64> = all.iter().filter(|c| c.has_art).map(|c| (key(c), c.id)).collect();
     // thousands of songs, each on its own, would each wait for the disk, and Aurora with them
-    let tx = stored(servers::write_tx(&conn).map_err(Into::into))?;
+    let tx = stored(aurora_core::db::write_tx(&conn).map_err(Into::into))?;
     for bare in all.iter().filter(|c| !c.has_art) {
         if let Some(from) = with.get(&key(bare)) {
             stored(servers::copy_art(&tx, *from, bare.id))?;

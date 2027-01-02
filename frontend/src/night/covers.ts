@@ -1,6 +1,8 @@
 /* Which picture a song has, and which pictures the scene should hold. */
 import { getBaseUrl, withToken } from "@/lib/api"
 import { coverSrc } from "@/lib/songSource"
+import { phoneShape } from "@/lib/phone"
+import { firstArtist } from "@/lib/artists"
 import type { Song } from "@/types"
 import type { SceneCover } from "./scene"
 import type { ShelfSongs } from "./shelf"
@@ -18,6 +20,8 @@ export interface CoverUrls {
 }
 
 export const MAX_COVERS = 600
+/** a phone holds fewer pictures: its graphics memory is small, and few covers are in sight */
+export const coverLimit = () => (phoneShape() ? 240 : MAX_COVERS)
 
 let named: (songId: number) => string | undefined = () => undefined
 
@@ -29,7 +33,7 @@ export function nameCovers(names: (songId: number) => string | undefined): void 
 
 export const coverId = (song: CoverSong) =>
   named(song.id) ??
-  (song.album ? `album:${song.album_artist || song.artist}\u0000${song.album}` : `song:${song.id}`)
+  (song.album ? `album:${song.album_artist || firstArtist(song.artist)}\u0000${song.album}` : `song:${song.id}`)
 
 /** The base and the token are read now: the server can come back on another port. */
 export function coverUrls(song: CoverSong): CoverUrls {
@@ -81,30 +85,12 @@ export function nearSongs<T>(queue: T[], index: number, loop = false): T[] {
   return near
 }
 
-/** The distinct covers of the queue, from `start` round to where it began. */
-export function distinct(queue: CoverSong[], start: number, limit: number): SceneCover[] {
+/** The covers of these songs, each once. Of one that several songs name, a song that has its picture. */
+export function distinct(songs: CoverSong[]): SceneCover[] {
   const found = new Map<string, SceneCover>()
-  for (let i = 0; i < queue.length; i++) {
-    const song = queue[(start + i) % queue.length]
-    const held = found.get(coverId(song))
-    if (held?.thumbUrl) continue
-    if (!held && found.size >= limit) continue
-    found.set(coverId(song), toSceneCover(song))
+  for (const song of songs) {
+    const id = coverId(song)
+    if (!found.get(id)?.thumbUrl) found.set(id, toSceneCover(song))
   }
   return [...found.values()]
-}
-
-/** The covers to hold for a queue: all of them up to 600. A longer queue keeps the set it had for as long as the
- *  current song's surroundings are in it, so that pictures are not loaded again with every song. */
-export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false, limit = MAX_COVERS): SceneCover[] {
-  const all = distinct(queue, 0, Infinity)
-  if (all.length <= limit) return all
-  const byId = new Map(all.map((c) => [c.id, c]))
-  const near = nearSongs(queue, index, loop).map(coverId)
-  const had = new Set(previous.map((c) => c.id))
-  if (previous.length === limit && near.every((id) => had.has(id)) && previous.every((c) => byId.has(c.id))) {
-    return previous.map((c) => byId.get(c.id)!)
-  }
-  const start = loop ? (index - BEHIND + queue.length) % queue.length : Math.max(0, index - BEHIND)
-  return distinct(queue, start, limit)
 }

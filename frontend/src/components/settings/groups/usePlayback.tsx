@@ -1,6 +1,7 @@
 import { usePanelStore } from "@/stores/panelStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Action, Choice, Slider, Switch } from "../controls"
+import { onAndroid } from "@/lib/android"
 import { CURVES } from "@/lib/fadeCurves"
 import { FLAT, sameGains } from "@/lib/equalizer"
 import { Curves } from "../Curves"
@@ -73,8 +74,8 @@ export function usePlayback(): Setting[] {
       below: <Curves name="fade-shape" value={s.crossfadeCurve} onChange={s.setCrossfadeCurve} />,
     },
     {
-      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When the queue ends, more songs from your library follow.",
-      words: "continue autoplay endless radio stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
+      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When the queue ends, more songs follow: similar ones after a song from YouTube, otherwise songs of your library that go with what played.",
+      words: "continue autoplay endless radio similar stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
       press: () => s.setContinuePlayback(!s.continuePlayback),
       ...differs(s.continuePlayback, true, s.setContinuePlayback),
     },
@@ -109,5 +110,6 @@ export function usePlayback(): Setting[] {
       ...differs(s.audioEngine, "web", s.setAudioEngine),
     })
   }
-  return settings
+  // a phone plays with Android's own player: no fade from song to song, no choice of engine and no equalizer
+  return onAndroid ? settings.filter((s) => !s.id.startsWith("fade") && !["engine", "equalizer"].includes(s.id)) : settings
 }

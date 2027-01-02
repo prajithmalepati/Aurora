@@ -8,31 +8,13 @@ import { openWith } from "@/components/shelf/openWith"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { shuffled } from "@/lib/shuffled"
-import { useStage } from "@/night/stage"
+import { useBackKeys } from "@/lib/useBackKeys"
 import { useSorted } from "@/lib/useSorted"
 import { duration } from "@/mix/wall"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { useLearnt } from "@/stores/soughtStore"
 import type { AlbumInfo, Song } from "@/types"
 import { fetchAlbum } from "./fetchAlbum"
-
-/** Escape and Alt+Left go back, where nothing else is open to take them. */
-function useBackKeys(onBack: () => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const back = e.key === "Escape" || (e.altKey && e.key === "ArrowLeft")
-      if (!back || useStage.getState().lifted) return
-      // a dialog, a menu, a panel, rows being ticked or songs being dragged have it first
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="checkbox"], [data-side-panel], [data-song-drag]')) return
-      // and so has a box being typed into
-      if ((e.target as HTMLElement).closest?.("input, textarea")) return
-      e.preventDefault()
-      onBack()
-    }
-    // before the others: what they close on this press still counts as open
-    window.addEventListener("keydown", onKey, true)
-    return () => window.removeEventListener("keydown", onKey, true)
-  }, [onBack])
-}
 
 interface AlbumPageProps {
   albums: AlbumInfo[]
@@ -61,7 +43,7 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
   }, [album, key])
 
   const here = read?.key === key ? read : null
-  const given = useMemo(() => here?.songs ?? [], [here])
+  const given = useLearnt(useMemo(() => here?.songs ?? [], [here]))
   const { songs, sorting } = useSorted(given, key)
   const playable = useMemo(() => songs.filter(isPlayable), [songs])
   const from = { kind: "album", name: album.album_name, by: album.album_artist } as const

@@ -1,5 +1,6 @@
 //! PUT /api/playlists/{id}: the fade and the colour of a playlist, and what a
 //! save that does not speak of them leaves alone.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

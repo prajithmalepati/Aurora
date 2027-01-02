@@ -15,7 +15,7 @@ export function Nothing({ place, onAction, className = "", style }: NothingProps
   return (
     <div className={`nothing ${className}`} style={style}>
       <h2>{title}</h2>
-      <p>{hint}</p>
+      {hint && <p>{hint}</p>}
       {action && onAction && (
         <button type="button" className="btn-sec" onClick={onAction}>
           {action}

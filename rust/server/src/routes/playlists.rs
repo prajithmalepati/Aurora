@@ -1,6 +1,6 @@
-//! Playlists router — ported from the Python backend.
+//! Playlists router.
 //!
-//! 15 endpoints: CRUD, songs in playlist, image, export/import.
+//! CRUD, songs in playlist, image, export/import.
 
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
@@ -10,7 +10,6 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::Value;
 use image::ImageFormat;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use aurora_core::csv_list;
@@ -34,7 +33,7 @@ pub async fn list_playlists(
         Ok(playlists) => playlists,
         Err(e) => return list_failed(e),
     };
-    // T4b — lazy backfill per playlist
+    // lazy backfill per playlist
     for pl in playlists.iter_mut() {
         backfill_dominant_color_from_json(&conn, pl);
     }
@@ -61,7 +60,7 @@ pub async fn get_playlist(
 ) -> Response {
     match state.read(move |conn| aurora_core::db::queries::playlist_written(conn, playlist_id)).await {
         Ok(Some((mut head, songs))) => {
-            // T4b — lazy backfill
+            // lazy backfill
             if head["image_url"].is_string() && head["dominant_color"].is_null() {
                 let mut pl = head.into();
                 backfill_dominant_color_from_json(&*state.conn.lock().await, &mut pl);
@@ -83,17 +82,16 @@ pub async fn playlist_covers(State(state): State<Arc<AppState>>, Path(playlist_i
     }
 }
 
-/// T4b — lazy backfill: if a playlist JSON has image_url but NULL dominant_color,
+/// Lazy backfill: if a playlist JSON has image_url but NULL dominant_color,
 /// read the stored file, extract colors, persist, and fill the JSON in-place.
-/// Errors are silently swallowed (matches Python behavior — :49).
+/// Errors are silently swallowed: the cover is shown without colors.
 fn backfill_dominant_color_from_json(conn: &aurora_core::rusqlite::Connection, pl: &mut serde_json::Value) {
     // Only backfill if image_url exists and dominant_color is NULL
     let image_url = match pl.get("image_url").and_then(|v| v.as_str()) {
         Some(u) if !u.is_empty() => u,
         _ => return,
     };
-    let dc = pl.get("dominant_color");
-    if dc.is_some() && !dc.unwrap().is_null() {
+    if pl.get("dominant_color").is_some_and(|color| !color.is_null()) {
         return; // already has color
     }
 
@@ -269,7 +267,7 @@ pub async fn delete_playlist(
     match aurora_core::db::queries::delete_playlist(&conn, playlist_id) {
         Ok(true) => {
             if let Some(file) = cover.as_deref().and_then(|url| url.rsplit('/').next()).filter(|f| !f.is_empty()) {
-                let _ = std::fs::remove_file(playlist_images_dir().join(file));
+                let _ = std::fs::remove_file(aurora_core::paths::playlist_images_dir().join(file));
             }
             envelope::ok(Value::Null, "Playlist deleted successfully").into_response()
         }
@@ -430,6 +428,8 @@ pub async fn answer_waiting(
 ) -> Response {
     let conn = state.conn.lock().await;
     let done = waiting::answer(&conn, playlist_id, row, body.song_id, body.same);
+    // a source may have it, if it is not this one
+    waiting::settle_after_change(&conn);
     after_waiting(&conn, playlist_id, done)
 }
 
@@ -470,7 +470,7 @@ pub async fn restore_waiting(
 }
 
 /// The whole playlist, with `meta` beside it.
-fn with_playlist(conn: &aurora_core::rusqlite::Connection, playlist_id: i64, meta: Value) -> Response {
+pub(super) fn with_playlist(conn: &aurora_core::rusqlite::Connection, playlist_id: i64, meta: Value) -> Response {
     match aurora_core::db::queries::get_playlist(conn, playlist_id) {
         Ok(Some(pl)) => envelope::ok_meta(pl, "ok", meta).into_response(),
         Ok(None) => envelope::not_found("Playlist not found").into_response(),
@@ -510,14 +510,8 @@ pub async fn update_song_timing(
 
 // ── Image ─────────────────────────────────────────────────────────────
 
-/// Helper to get the playlist images directory.
-fn playlist_images_dir() -> PathBuf {
-    aurora_core::paths::playlist_images_dir()
-}
-
 /// PUT /api/playlists/{id}/image — upload a cover image.
 ///
-/// Parity with Python (playlists.py:58-129):
 /// 1. content-type must start with `image/` → 400
 /// 2. body > 10 MB → 413
 /// 3. structure validation via image crate decode → 400
@@ -561,18 +555,18 @@ pub async fn upload_playlist_image(
         }
     };
 
-    // T4.1 — content-type must start with image/
+    // content-type must start with image/
     let ct = content_type.unwrap_or_default();
     if !ct.starts_with("image/") {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "File must be an image"}))).into_response();
     }
 
-    // T4.2 — body > 10 MB → 413
+    // body > 10 MB → 413
     if data.len() > 10 * 1024 * 1024 {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(serde_json::json!({"detail": "Image too large (max 10 MB)"}))).into_response();
     }
 
-    // T4.3 — structure validation: decode with image crate
+    // structure validation: decode with image crate
     let img = match image::load_from_memory(&data) {
         Ok(img) => img,
         Err(_) => {
@@ -580,7 +574,7 @@ pub async fn upload_playlist_image(
         }
     };
 
-    // T4.4 — extension from MIME map
+    // extension from MIME map
     let ext = match ct.as_str() {
         "image/png" => "png",
         "image/gif" => "gif",
@@ -588,18 +582,18 @@ pub async fn upload_playlist_image(
         _ => "jpg",
     };
 
-    // T4.5 — re-encode through decoder (polyglot defense)
+    // re-encode through decoder (polyglot defense)
     let Some(picture) = reencode_image(&img, ext) else {
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save image");
     };
 
-    // T4.6 — dominant colors
+    // dominant colors
     let colors = aurora_core::scanner::analysis::extract_dominant_colors(&data);
 
     let filename = format!("{playlist_id}.{ext}");
     let image_url = format!("/api/playlist-images/{filename}");
 
-    // T4.7 — the file and its row
+    // the file and its row
     let conn = state.conn.lock().await;
     match store_cover(&conn, playlist_id, &filename, &picture, &image_url, colors) {
         Ok(true) => envelope::ok(serde_json::json!({"image_url": image_url}), "ok").into_response(),
@@ -621,7 +615,7 @@ fn store_cover(
     image_url: &str,
     (color, color_2): (Option<String>, Option<String>),
 ) -> anyhow::Result<bool> {
-    let dir = playlist_images_dir();
+    let dir = aurora_core::paths::playlist_images_dir();
     std::fs::create_dir_all(&dir)?;
     let part = dir.join(format!("{playlist_id}.part"));
     std::fs::write(&part, picture)?;
@@ -652,11 +646,6 @@ fn reencode_image(img: &image::DynamicImage, ext: &str) -> Option<Vec<u8>> {
 
     let mut buf = std::io::Cursor::new(Vec::new());
     match ext {
-        "jpg" => {
-            let rgb = img.to_rgb8();
-            let encoder = JpegEncoder::new_with_quality(&mut buf, 90);
-            encoder.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into())
-        }
         "png" => {
             let encoder = PngEncoder::new(&mut buf);
             let rgba = img.to_rgba8();
@@ -664,7 +653,11 @@ fn reencode_image(img: &image::DynamicImage, ext: &str) -> Option<Vec<u8>> {
         }
         "gif" => img.write_to(&mut buf, ImageFormat::Gif),
         "webp" => img.write_to(&mut buf, ImageFormat::WebP),
-        _ => img.write_to(&mut buf, ImageFormat::Jpeg),
+        _ => {
+            let rgb = img.to_rgb8();
+            let encoder = JpegEncoder::new_with_quality(&mut buf, 90);
+            encoder.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into())
+        }
     }
     .ok()?;
     Some(buf.into_inner()).filter(|bytes| !bytes.is_empty())
@@ -681,12 +674,10 @@ pub async fn delete_playlist_image(
             // Remove file if exists
             if let Some(ref url) = image_url_opt {
                 let filename = url.rsplit('/').next().unwrap_or("");
-                let filepath = playlist_images_dir().join(filename);
+                let filepath = aurora_core::paths::playlist_images_dir().join(filename);
                 std::fs::remove_file(filepath).ok();
             }
             // Clear in DB
-            drop(conn);
-            let conn = state.conn.lock().await;
             aurora_core::db::queries::update_playlist_image(&conn, playlist_id, None, None, None).ok();
             envelope::ok(Value::Null, "Image removed").into_response()
         }
@@ -703,7 +694,7 @@ pub async fn serve_playlist_image(
         .file_name()
         .and_then(|f| f.to_str())
         .unwrap_or(&filename);
-    let filepath = playlist_images_dir().join(safe_name);
+    let filepath = aurora_core::paths::playlist_images_dir().join(safe_name);
     if !filepath.exists() {
         return envelope::not_found("Image not found").into_response();
     }
@@ -717,7 +708,7 @@ pub async fn serve_playlist_image(
                 .status(StatusCode::OK)
                 .header("content-type", mime)
                 .body(Body::from(data))
-                .unwrap()
+                .expect("fixed headers")
         }
         Err(_) => envelope::not_found("Image not found").into_response(),
     }
@@ -770,7 +761,7 @@ pub async fn export_playlist(
                     .body(Body::from(body))
                     .unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).expect("fallback"))
             } else {
-                // M3U / M3U8 — return raw text (Python parity)
+                // M3U / M3U8 — return raw text
                 let mut lines = vec!["#EXTM3U".to_string()];
                 // a list of paths has no place for a song without a file: left out, and the window says how many
                 // a path with a line break would read back as two songs
@@ -851,16 +842,7 @@ fn from_csv(data: &[u8], filename: &str) -> Result<ListFile, String> {
     let songs = csv_list::read(data)
         .map_err(|e| e.to_string())?
         .into_iter()
-        .map(|e| ImportSong {
-            file_path: None,
-            title: e.title,
-            artist: e.artist,
-            album: e.album,
-            duration: e.duration,
-            isrc: e.isrc,
-            mbid: e.mbid,
-            ..Default::default()
-        })
+        .map(ImportSong::from)
         .collect();
     Ok(ListFile { name: name_from(filename), songs, ..Default::default() })
 }
@@ -904,6 +886,7 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
                 isrc: text("isrc").and_then(|t| recording::isrc(&t)),
                 mbid: text("mbid").and_then(|t| recording::mbid(&t)),
                 trim: trim_of(ms("start_time_ms"), ms("end_time_ms")),
+                ..Default::default()
             }
         })
         .collect();
@@ -976,9 +959,12 @@ pub async fn import_playlist(
                 "name": done.name,
                 "matched_count": done.matched,
                 "unmatched_paths": done.unmatched,
+                "stamp": done.stamp,
             });
-            if done.unsure > 0 {
-                data["unsure_count"] = done.unsure.into();
+            for (key, count) in [("unsure_count", done.unsure), ("outside_count", done.outside)] {
+                if count > 0 {
+                    data[key] = count.into();
+                }
             }
             envelope::ok(data, "ok").into_response()
         }

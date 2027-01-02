@@ -3,14 +3,15 @@ import { sourceOf } from "@/lib/songSource"
 import type { LibraryIndex } from "@/mix/index"
 import type { Wall } from "@/mix/model"
 import { playMix } from "@/mix/play"
-import { coverSongOf } from "@/mix/wall"
-import { albumTarget, byIds } from "./targets"
-import type { Target } from "./types"
+import { firstSongOf } from "@/mix/wall"
+import { byIds } from "@/lib/songsByIds"
+import { albumTarget } from "./targets"
+import type { Target } from "@/lib/menuTarget"
 
 export function coverTarget(index: LibraryIndex, wall: Wall, at: number): Target {
   const from = wall.starts[at]
   const ids = Array.from(wall.songs.subarray(from, wall.starts[at + 1]), (row) => index.columns.id[row])
-  const cover = coverSongOf(index, wall.covers[at])
+  const cover = firstSongOf(index, wall, at)
   const load = () => byIds(ids)
   const play = () => void playMix(Array.from(wall.songs, (row) => index.columns.id[row]), from)
   if (ids.length > 1 && cover.album) {

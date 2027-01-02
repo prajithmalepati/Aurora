@@ -1,7 +1,11 @@
+#[cfg(target_os = "android")]
+mod android;
 mod audio;
+#[cfg(desktop)]
 mod media;
 mod parent_death;
 mod supervisor;
+#[cfg(desktop)]
 mod update;
 #[cfg(test)]
 mod sidecar_tests;
@@ -56,7 +60,7 @@ impl SidecarState {
 
 fn find_free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
-    let port = listener.local_addr().unwrap().port();
+    let port = listener.local_addr().expect("a bound socket has an address").port();
     drop(listener);
     port
 }
@@ -153,14 +157,17 @@ fn first_place(room: &PhysicalRect<i32, u32>, scale: f64) -> Option<(LogicalPosi
     Some((at.to_logical(scale), LogicalSize::new(size.width - FRAME.width, size.height - FRAME.height)))
 }
 
+/// The one way to ask Aurora's own server. The token stays on this computer,
+/// whatever proxy the system has.
+#[expect(clippy::disallowed_methods, reason = "the door itself")]
+pub(crate) fn own_server() -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder().no_proxy()
+}
+
 /// Switch the doors for an assistant and for tools off, so that their keys' files
 /// do not outlive the app: the server is killed, not asked to end.
 fn close_doors(port: u16, token: &str) {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(1))
-        .no_proxy()
-        .build();
-    if let Ok(client) = client {
+    if let Ok(client) = own_server().timeout(Duration::from_secs(1)).build() {
         for door in ["assistant", "tools"] {
             let url = format!("http://127.0.0.1:{port}/api/{door}/off");
             let _ = client.post(url).header("X-Aurora-Token", token).send();
@@ -317,11 +324,7 @@ fn gen_token() -> String {
 /// yet, so one question must not wait for that. On this machine a server that
 /// listens is connected to in well under a millisecond.
 fn health_client() -> reqwest::Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_millis(100))
-        .timeout(Duration::from_secs(5))
-        .no_proxy()
-        .build()
+    own_server().connect_timeout(Duration::from_millis(100)).timeout(Duration::from_secs(5)).build()
 }
 
 /// How long to wait before the health is asked again: often at first, so that a
@@ -534,10 +537,12 @@ fn error_dialog(
 ) -> tauri_plugin_dialog::MessageDialogBuilder<tauri::Wry> {
     use tauri_plugin_dialog::DialogExt;
     let dialog = app.dialog().message(msg).title("Aurora");
-    match app.get_webview_window("main") {
-        Some(window) => dialog.parent(&window),
-        None => dialog,
+    // a phone has one window, which every box stands in front of
+    #[cfg(desktop)]
+    if let Some(window) = app.get_webview_window("main") {
+        return dialog.parent(&window);
     }
+    dialog
 }
 
 /// Waits for the answer: never call it on the main thread.
@@ -696,11 +701,15 @@ fn restart_sidecar(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
+    // a phone has no assistant beside it to start the bridge
+    #[cfg(desktop)]
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         run_bridge(context.package_info());
     }
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::Builder::new().callback(|app, _argv, _cwd| {
             // Focus/unminimize existing window when second instance launched
             if let Some(window) = app.get_webview_window("main") {
@@ -709,8 +718,12 @@ pub fn run() {
             }
         }).build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_aurora_mobile::init());
+
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .manage(audio::AudioState::default())
         .invoke_handler(tauri::generate_handler![
@@ -724,23 +737,23 @@ pub fn run() {
             audio::audio_set_volume,
             audio::audio_fade,
             audio::audio_set_equalizer,
-            audio::audio_state,
             audio::audio_watch_device,
+            #[cfg(desktop)]
             media::media_show,
             sidecar_endpoint,
+            #[cfg(desktop)]
             update::look_for_update,
         ])
         .manage(SidecarState::default())
         .setup(|app| {
             // Logging: debug → stdout; release → file in the app log dir.
-            // Release builds previously logged nothing, which made the v0.1.1
-            // field debugging blind. The Rust side now records the sidecar
+            // The Rust side records the sidecar
             // narrative (spawn attempts, ports, health, exits, restarts) to
             // <app_log_dir>/aurora.log; backend stdout/stderr is teed to
             // backend.log in the same dir (see spawn_backend).
             let log_builder = tauri_plugin_log::Builder::default()
                 .level(log::LevelFilter::Info)
-                .target(if cfg!(debug_assertions) {
+                .target(if cfg!(any(debug_assertions, target_os = "android")) {
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout)
                 } else {
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
@@ -748,6 +761,9 @@ pub fn run() {
                     })
                 });
             app.handle().plugin(log_builder.build())?;
+
+            #[cfg(target_os = "android")]
+            return android::start(app);
 
             let bin = resolve_backend_bin(app.handle());
             let token = gen_token();
@@ -757,6 +773,7 @@ pub fn run() {
             }
             *lock(&app.state::<SidecarState>().token) = token.clone();
 
+            #[cfg(desktop)]
             media::start(app.handle());
 
             // The window comes first and waits for the server: the page asks

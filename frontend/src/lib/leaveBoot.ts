@@ -6,9 +6,9 @@ type SongsStore = {
 
 /**
  * Takes the start screen (index.html) away once the first songs are answered,
- * so that no empty library is seen for a moment. Never later than `atMost`.
+ * so that no empty library is seen for a moment. Never later than `atMost`. `then` is called once it is gone.
  */
-export function leaveBoot(songs: SongsStore, atMost = 5000): void {
+export function leaveBoot(songs: SongsStore, then = () => {}, atMost = 5000): void {
   const boot = document.getElementById("boot")
   if (!boot) return
   let asked = songs.getState().loading
@@ -19,7 +19,12 @@ export function leaveBoot(songs: SongsStore, atMost = 5000): void {
     stop()
     clearTimeout(late)
     // two frames: the answer is on screen under it by then
-    requestAnimationFrame(() => requestAnimationFrame(() => boot.remove()))
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        boot.remove()
+        then()
+      }),
+    )
   }
   const stop = songs.subscribe((s) => {
     if (s.loading) asked = true

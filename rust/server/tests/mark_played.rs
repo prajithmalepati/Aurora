@@ -1,6 +1,7 @@
-//! Integration tests for POST /api/songs/{id}/played (G3/A2).
+//! Integration tests for POST /api/songs/{id}/played.
 //!
 //! TDD: tests written before implementation.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -91,11 +92,6 @@ async fn play(app: &axum::Router, id: i64, started_at: i64, listened_ms: i64) ->
     )
     .await;
     (st, serde_json::from_str(&body).unwrap_or(Value::Null))
-}
-
-#[allow(dead_code)]
-fn get(uri: &str) -> Request<Body> {
-    Request::builder().uri(uri).body(Body::empty()).unwrap()
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────

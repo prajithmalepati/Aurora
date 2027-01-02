@@ -12,8 +12,8 @@ export interface ShelfSongs {
 }
 
 /** places to each side of the middle that can be seen */
-export const BEHIND = 5
-export const AHEAD = 5
+const BEHIND = 5
+const AHEAD = 5
 const FURTHEST = 3
 /** how large the front cover is, in heights of the room above the list */
 export const STANDS = 0.58
@@ -54,7 +54,7 @@ export const depth = (place: number, own: number) => 0.4 * Math.abs(place) + 0.6
 export const inSight = (place: number) => clamp(place, -BEHIND - 1, AHEAD + 1)
 
 /** What stands where a cover is not there yet. */
-export const SLEEVE: SceneCover = { id: "sleeve", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }
+const SLEEVE: SceneCover = { id: "sleeve", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }
 
 interface Slot {
   song: number
@@ -179,22 +179,16 @@ export class Shelf {
     this.deal()
   }
 
-  /** Stand exactly as another carousel does whose middle is `off` places from its target. */
-  match(off: number, speed: number): void {
-    this.slide.v = this.slide.t + off
-    this.slide.s = speed
-  }
-
   /** Returns whether anything still moves. `ready` says whether a cover's picture can be drawn. */
   advance(dt: number, ready: (cover: SceneCover) => boolean, still: boolean): boolean {
     let moving = false
     if (still) {
       this.slide.v = this.slide.t
       this.slide.s = 0
-    } else for (let i = 0; i < 2; i++) moving = step(this.slide, dt / 2) || moving
+    } else moving = step(this.slide, dt) || moving
     for (const { off } of [...this.slots.values(), ...this.leaving.map((l) => l.slot)]) {
       if (still) off.v = off.s = 0
-      else if (off.v || off.s) for (let i = 0; i < 2; i++) moving = step(off, dt / 2) || moving
+      else if (off.v || off.s) moving = step(off, dt) || moving
     }
     this.leaving = this.leaving.filter(({ slot }) => slot.off.v || slot.off.s)
     for (const [place, slot] of this.slots) {

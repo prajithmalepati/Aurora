@@ -1,12 +1,12 @@
 /* The room that covers take above a page's list, and that stays there when the list is scrolled. The scene draws the
-   covers; here they can be pressed, and the scene hears where the room is and which row is pointed at. */
+   covers; here they can be pressed, and the scene hears which row is pointed at. */
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react"
 import { createPortal } from "react-dom"
 import { menuProps } from "@/components/menu/menuProps"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { stage } from "@/night/appStage"
 import type { SceneFrame } from "@/night/scene"
-import { GROUND, STANDS } from "@/night/shelf"
+
 import { overRows } from "./overRows"
 
 /** ms a pointer rests on a row before the covers turn to it: passing over a list turns nothing */
@@ -19,7 +19,8 @@ interface RoomProps {
   label: string
   /** a cover was pressed */
   onCover: (index: number) => void
-  nameOf: (index: number) => string
+  /** what is said under a cover: its name, and whose it is */
+  nameOf: (index: number) => [name: string, by: string]
   menu: (index: number) => Target | null
   /** the index in front */
   front: number
@@ -48,15 +49,7 @@ export function ShelfRoom(props: RoomProps) {
     const rows = overRows(over.current!, scroller, () => ({ pad, tall }))
     const measure = () => {
       tall = element.offsetHeight
-      const box = element.getBoundingClientRect()
-      const view = scroller.getBoundingClientRect()
-      // the room is the first thing in its scroller and stays at its top: not from its own box, which a page that is
-      // still rising would put elsewhere
       pad = parseFloat(getComputedStyle(scroller).paddingTop || "0")
-      const bottom = view.top + pad + tall
-      // a long list has a scrollbar, a short one and a page that loads have none: the covers stand still between them
-      const scrollbar = scroller.offsetWidth - scroller.clientWidth
-      stage.setShelfPlace({ x: box.x + (box.width + scrollbar) / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
       root.toggleAttribute("data-stage", tall > 0)
       rows.roll()
     }
@@ -91,7 +84,8 @@ export function ShelfRoom(props: RoomProps) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   const first = useRef<HTMLButtonElement>(null)
   const ring = useRef<HTMLDivElement>(null)
-  const name = useRef<HTMLSpanElement>(null)
+  const name = useRef<HTMLElement>(null)
+  const by = useRef<HTMLSpanElement>(null)
   /** the button that is pointed at or holds the focus */
   const marked = useRef<HTMLButtonElement | null>(null)
 
@@ -104,7 +98,7 @@ export function ShelfRoom(props: RoomProps) {
     element.style.width = element.style.height = `${box.width}px`
     element.style.transform = `translate(${box.x}px, ${box.y}px)`
     element.toggleAttribute("data-keys", button!.matches(":focus-visible"))
-    name.current!.textContent = live.current.nameOf(Number(button!.dataset.song ?? live.current.front))
+    ;[name.current!.textContent, by.current!.textContent] = live.current.nameOf(Number(button!.dataset.song ?? live.current.front))
   }
   const mark = (button: HTMLButtonElement | null) => {
     marked.current = button
@@ -186,7 +180,10 @@ export function ShelfRoom(props: RoomProps) {
       ))}
       {createPortal(
         <div ref={ring} className="shelf-ring" hidden aria-hidden="true">
-          <span ref={name} />
+          <p>
+            <b ref={name} />
+            <span ref={by} />
+          </p>
         </div>,
         document.body,
       )}

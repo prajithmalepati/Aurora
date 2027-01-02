@@ -1,6 +1,7 @@
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 import { playListed } from "@/mix/play"
+import { useSongStore } from "@/stores/songStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import {
@@ -25,6 +26,7 @@ import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget } from "@/components/menu/targets"
 import { useStage } from "@/night/stage"
 import { squircle } from "@/night/shape"
+import { PHONE_QUERY } from "@/lib/phone"
 
 function AudioMetadataLine({ song, from }: { song: Song; from: string | null }) {
   const fmt = song.file_format
@@ -61,7 +63,7 @@ function useBarGlass() {
   const [bar, setBar] = useState<HTMLElement | null>(null)
   useEffect(() => {
     if (!bar) return
-    const query = window.matchMedia("(max-width: 639px)")
+    const query = window.matchMedia(`(max-width: 639px), ${PHONE_QUERY}`)
     const draw = () => stage.setGlass("bar", bar, { r: query.matches ? 24 : 40, frost: 3.5 })
     draw()
     query.addEventListener("change", draw)
@@ -153,14 +155,17 @@ function Volume() {
 
 /** Before the first song of the session. */
 function IdleBar() {
+  const empty = useSongStore((s) => !s.loading && !s.error && !s.totalCount && !s.lastSearch && !s.lastSourceFilter)
   return (
     <>
       <span className="night-idle">
-        Nothing playing<small>Pick a song or press Play</small>
+        Nothing playing<small>{empty ? "No music yet" : "Pick a song or press Play"}</small>
       </span>
-      <button className="night-shuffle-all" onClick={() => void playListed({ shuffle: true })}>
-        Shuffle library
-      </button>
+      {!empty && (
+        <button className="night-shuffle-all" onClick={() => void playListed({ shuffle: true })}>
+          Shuffle library
+        </button>
+      )}
     </>
   )
 }

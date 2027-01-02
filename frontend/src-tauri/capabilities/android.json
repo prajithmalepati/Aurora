@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android",
+  "description": "what the window may do on a phone",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:webview:allow-set-webview-zoom",
+    "dialog:allow-open",
+    "aurora-mobile:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/prajithmalepati/Aurora" },
+        { "url": "https://github.com/prajithmalepati/Aurora/*" },
+        { "url": "https://github.com/yt-dlp/yt-dlp" },
+        { "url": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp" },
+        { "url": "https://deno.com/" }
+      ]
+    }
+  ]
+}

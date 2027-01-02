@@ -1,5 +1,6 @@
 /* What an entry opens once the menu is gone: the questions before deleting, and the editors. */
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
+import { LyricsDialog } from "@/components/lyrics/LyricsDialog"
 import { EditSongDialog } from "@/components/songs/EditSongDialog"
 import {
   AlertDialog,
@@ -16,8 +17,8 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 import { useTagStore } from "@/stores/tagStore"
-import { refresh } from "./actions"
-import { useMenu } from "./store"
+import { refresh } from "@/stores/refresh"
+import { useMenu } from "@/stores/menuStore"
 import { wording, type Question } from "./wording"
 
 const close = () => useMenu.setState({ dialog: null })
@@ -31,7 +32,8 @@ async function answer(q: Question) {
           await useSongStore.getState().deleteSong(song.id, { quiet: q.songs.length > 1 })
           deleted++
         } catch {
-          toast.error(`Failed to delete "${song.title}"`)
+          // of a single one the store has said it
+          if (q.songs.length > 1) toast.error(`Failed to delete "${song.title}"`)
         }
       }
       if (deleted > 1) toast.success(`${deleted} songs deleted`)
@@ -57,7 +59,7 @@ async function answer(q: Question) {
 
 export function MenuDialogs() {
   const dialog = useMenu((s) => s.dialog)
-  const question = dialog && dialog.kind !== "edit-song" && dialog.kind !== "rename-smart" ? dialog : null
+  const question = dialog && dialog.kind !== "edit-song" && dialog.kind !== "lyrics" && dialog.kind !== "rename-smart" ? dialog : null
   return (
     <>
       {question && (
@@ -92,6 +94,7 @@ export function MenuDialogs() {
           }}
         />
       )}
+      {dialog?.kind === "lyrics" && <LyricsDialog song={dialog.song} onClose={close} />}
       <SaveSmartPlaylistDialog
         open={dialog?.kind === "rename-smart"}
         onOpenChange={(open) => {

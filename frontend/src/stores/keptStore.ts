@@ -6,6 +6,7 @@ import { toast } from "@/lib/toast"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useServerStore } from "@/stores/serverStore"
 import type { ApiResponse } from "@/types"
+import { device } from "@/lib/android"
 
 export interface KeptList {
   id: number
@@ -104,14 +105,14 @@ export const useKept = create<KeptState>((set, get) => {
     keep: async (which, name) => {
       const meant = "playlist" in which ? undefined : album(get().offer.albums, which)
       await change(() => api.post("/kept", "playlist" in which ? { playlist_id: which.playlist } : meant))
-      toast.success(`Songs of "${name}" are being kept on this computer`)
+      toast.success(`Songs of "${name}" are being kept on this ${device}`)
     },
 
     stop: async (which, name) => {
       const list = keptList(get().status, get().offer, which)
       if (!list) return
       await change(() => api.delete(`/kept/${list.id}`))
-      toast.success(`"${name}" is no longer kept on this computer`)
+      toast.success(`"${name}" is no longer kept on this ${device}`)
     },
 
     setLimit: async (gb) => {

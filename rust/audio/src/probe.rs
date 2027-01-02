@@ -1,5 +1,6 @@
 use crate::{AudioError, validate_audio_path};
 use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 use symphonia::core::audio::{Channels, SignalSpec};
 use symphonia::core::codecs::{CodecParameters, DecoderOptions};
@@ -19,8 +20,7 @@ pub struct TrackInfo {
     pub duration_secs: f64,
 }
 
-fn open(path: &Path) -> Result<Box<dyn FormatReader>, AudioError> {
-    let file = File::open(path).map_err(|e| AudioError::Decode(e.to_string()))?;
+fn open(path: &Path, file: File) -> Result<Box<dyn FormatReader>, AudioError> {
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -62,7 +62,7 @@ fn first_sound(
 
 /// Which channels a file that passed [`probe_file`] holds, in the order they are decoded in.
 pub(crate) fn layout(path: &Path) -> Option<Channels> {
-    let mut format = open(path).ok()?;
+    let mut format = open(path, File::open(path).ok()?).ok()?;
     let track = format.default_track()?;
     let (id, params) = (track.id, track.codec_params.clone());
     if !crate::guard::header_ok(&params) {
@@ -77,7 +77,11 @@ pub(crate) fn layout(path: &Path) -> Option<Channels> {
 /// durations summed (no decoding).
 pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
     let path = validate_audio_path(path)?;
-    let mut format = open(&path)?;
+    let mut file = File::open(&path).map_err(|e| AudioError::Decode(e.to_string()))?;
+    if crate::opus::is_opus(&mut file).map_err(|e| AudioError::Decode(e.to_string()))? {
+        return crate::opus::probe(BufReader::new(file));
+    }
+    let mut format = open(&path, file)?;
     let track = format
         .default_track()
         .ok_or_else(|| AudioError::Decode("no audio track".into()))?;

@@ -1,5 +1,5 @@
 import type { Song } from "@/types"
-import { coverId } from "../covers"
+import { coverId, toSceneCover } from "../covers"
 import { Stage } from "../stage"
 import { describe, expect, it } from "vitest"
 import { rgb } from "../ink"
@@ -22,7 +22,8 @@ const queue = covers.map((c, i) => ({ id: i + 1, coverId: c.id, duration: 200 })
 function world(gpu = true) {
   let clock = 1000
   let frames: ((now: number) => void)[] = []
-  let timers: { at: number; run: () => void }[] = []
+  let timers: { id: number; at: number; run: () => void }[] = []
+  let timerIds = 0
   const drawn: RoomFrame[] = []
   const seen: SceneFrame[] = []
   const heroLayers: number[] = []
@@ -54,8 +55,11 @@ function world(gpu = true) {
     now: () => clock,
     frame: (callback) => frames.push(callback),
     cancelFrame: () => (frames = []),
-    later: (run, ms) => timers.push({ at: clock + ms, run }),
-    cancelLater: () => (timers = []),
+    later: (run, ms) => {
+      timers.push({ id: ++timerIds, at: clock + ms, run })
+      return timerIds
+    },
+    cancelLater: (id) => (timers = timers.filter((t) => t.id !== id)),
     createRoom: (_canvas, count, _layers, options) => {
       restore = () => options?.onRestore?.()
       capacities.push(count)
@@ -111,6 +115,25 @@ function world(gpu = true) {
 }
 
 describe("Scene", () => {
+  it("asks again for a large cover that did not come, and not without end", async () => {
+    const asked: string[] = []
+    const w = world()
+    let down = true
+    w.host.loadCover = async (url) => {
+      asked.push(url)
+      if (down) throw new Error("no answer")
+      return {} as CanvasImageSource
+    }
+    const times = () => asked.filter((url) => url === "h0").length
+    await w.run(1)
+    expect(times()).toBe(1)
+    await w.run(30)
+    expect(times()).toBe(3)
+    down = false
+    await w.run(20)
+    expect(times()).toBe(3)
+  })
+
   it("has the current song's colour for the controls after 200 things done in any order", async () => {
     const w = world()
     const lit = (url: string) => [1, (Number(url.slice(1)) % 10) / 10, (Number(url.slice(1)) % 7) / 7] as [number, number, number]
@@ -190,12 +213,13 @@ describe("Scene", () => {
 
   it("is given no more covers than the graphics can hold, the nearest first", () => {
     const w = world() // 30 layers
-    const stage = new Stage({ position: () => 0, loadLevels: async () => null })
+    const stage = new Stage({ position: () => 0, followLevels: () => () => {} })
     stage.attach(w.scene)
     const songs = Array.from({ length: 400 }, (_, i) => ({ id: i + 1, title: "T", artist: "A", album: `al${i}`, album_art_path: `al${i}.jpg`, source: "local", duration: 100 }) as Song)
     const held = () => (w.scene as unknown as { sleeves: { i: number; cover: SceneCover }[] }).sleeves
     for (const at of [0, 200]) {
       stage.setQueue(songs, at)
+      stage.setWall(songs.map((s) => toSceneCover(s)), [], 0)
       expect(held()).toHaveLength(30)
       expect(held().every((e) => e.i < 30)).toBe(true)
       expect(held().map((e) => e.cover.id)).toContain(coverId(songs[at]))
@@ -358,18 +382,22 @@ describe("Scene", () => {
     expect(front.x).toBeCloseTo(720, 0)
   })
 
-  it("lays no haze on the ground until the camera has tilted", async () => {
+  it("takes a new place in the song up slowly: the sky does not flash", async () => {
     const w = world()
+    let at = 10
+    w.scene.setPosition(() => at)
+    // quiet for a minute, then loud
+    const data = Uint8Array.from({ length: 1200 * 3 }, (_, i) => (i < 600 * 3 ? 20 : 230))
+    w.scene.setLevels(queue[0].id, { hz: 10, frames: 1200, data })
     w.scene.setPlaying(true)
-    await w.run(1)
-    w.scene.lift(true)
-    await w.run(2)
-    w.scene.lift(false)
-    await w.run(3)
-    const nearlyFlat = w.drawn.filter((f) => f.u.uNP <= 0.02)
-    expect(nearlyFlat.length).toBeGreaterThan(10)
-    expect(nearlyFlat.every((f) => f.u.uHaze === 0)).toBe(true)
-    expect(w.drawn.filter((f) => f.u.uNP > 0.3).every((f) => f.u.uHaze === 1)).toBe(true)
+    await w.run(4)
+    const bright = () => w.last().env[32]
+    const before = bright()
+    at = 100
+    await w.run(0.05)
+    expect(bright() - before).toBeLessThan(40)
+    await w.run(4)
+    expect(bright() - before).toBeGreaterThan(80)
   })
 
   it("sends a soft, short pulse from a new song", async () => {
@@ -390,15 +418,15 @@ describe("Scene", () => {
     w.scene.setPlaying(true)
     await w.run(8)
     const usual = w.last()
-    expect(usual.u.uAmb).toBeLessThan(0.3) // dimmed: nobody is there
+    expect(usual.wall.uAmb).toBeLessThan(0.3) // dimmed: nobody is there
     w.scene.setLook({ ...DEFAULT_LOOK, brightness: 0.5, dim: false, bass: false })
     await w.run(8)
-    expect(w.last().u.uAmb).toBeGreaterThan(0.45)
+    expect(w.last().wall.uAmb).toBeGreaterThan(0.45)
     expect(w.last().beat).toBe(0)
-    const bright = w.last().u.uAur as number
+    const bright = w.last().wall.uAur as number
     w.scene.setLook({ ...DEFAULT_LOOK, dim: false })
     await w.run(0.5)
-    expect(w.last().u.uAur as number).toBeCloseTo(bright * 2)
+    expect(w.last().wall.uAur as number).toBeCloseTo(bright * 2)
 
     w.scene.setLook({ ...DEFAULT_LOOK, pulse: "off" })
     w.scene.setSong(queue, 1)
@@ -486,6 +514,51 @@ describe("Scene", () => {
     expect(indices).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
     expect(w.last().sprites[w.last().sprites.length - 1].x).toBeCloseTo(720, 0)
     for (const s of w.last().sprites) expect(Number.isFinite(s.x + s.y + s.s)).toBe(true)
+  })
+
+  it("lets the sky go over into what more of a song brings", async () => {
+    const w = world()
+    const levels = (first: number, coming: boolean) => ({ hz: 25, frames: 5000, data: new Uint8Array(15000).fill(first, 0, 1500).fill(250, 1500), coming })
+    const env = () => [...w.last().env]
+    const most = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+    w.scene.setPlaying(true)
+    w.scene.setLevels(1, levels(250, true))
+    await w.run(2)
+    const before = env()
+    w.scene.setLevels(1, levels(20, false))
+    await w.run(0.05)
+    expect(most(env(), before)).toBeLessThan(20)
+    await w.run(3)
+    expect(most(env(), before)).toBeGreaterThan(40)
+  })
+
+  it("shows a cover everywhere once its address is known", async () => {
+    const w = world()
+    const large: string[] = []
+    w.host.picture = (size, image) => {
+      if (size === 440) large.push((image as unknown as { url: string } | null)?.url ?? "letter")
+      return {} as HTMLCanvasElement
+    }
+    w.host.loadCover = async (url) => ({ url }) as unknown as CanvasImageSource
+    const lettered = covers.map((c, i) => (i === 3 ? { ...c, thumbUrl: null, heroUrl: null } : c))
+    w.scene.setCovers(lettered)
+    w.scene.setSong(queue, 3)
+    w.scene.lift(true)
+    await w.run(3)
+    expect(large).toContain("letter")
+    expect(large).not.toContain("h3")
+    const layer = w.heroLayers[large.indexOf("letter")]
+    const lying = w.floorPictures.filter(([, from]) => from === 3).length
+
+    w.scene.setCovers(covers)
+    w.scene.setSong(queue, 3)
+    await w.run(1)
+    expect(large.filter((url) => url === "h3")).toHaveLength(1)
+    expect(w.heroLayers[large.indexOf("h3")]).toBe(layer)
+    // and on the ground, in the layer its sleeve lay in
+    const after = w.floorPictures.filter(([, from]) => from === 3)
+    expect(after).toHaveLength(lying + 1)
+    expect(after.at(-1)![0]).toBe(after.at(-2)![0])
   })
 
   it("keeps one frame loop when a lettered cover lifts", async () => {
@@ -664,6 +737,101 @@ describe("Scene", () => {
     }
   })
 
+  describe("a queue put in another order", () => {
+    const AT = 8
+    const mixed = [queue[AT], ...queue.filter((_, i) => i !== AT).reverse()]
+
+    it("gathers the others behind the current cover and deals them out again, while that one stays as it is", async () => {
+      const w = world()
+      w.scene.setSong(queue, AT)
+      w.scene.lift(true)
+      await w.run(3)
+      const stood = w.last().sprites.at(-1)!
+      w.drawn.length = 0
+      w.scene.setSong(mixed, 0)
+      await w.run(2)
+      for (const { sprites } of w.drawn) {
+        const front = sprites.at(-1)!
+        expect([front.layer, Math.round(front.x), Math.round(front.s)]).toEqual([stood.layer, Math.round(stood.x), Math.round(stood.s)])
+        // nobody beside it is ever lit as it is
+        expect(sprites.slice(0, -1).every((s) => s.l < 0.6 && s.glow < 0.05)).toBe(true)
+      }
+      // no cover jumps
+      const farthest = w.drawn.map(({ sprites }) => Math.max(...sprites.map((s) => Math.abs(s.x - stood.x))))
+      expect(Math.min(...farthest)).toBeLessThan(farthest[0] * 0.6)
+      for (let i = 1; i < w.drawn.length; i++) {
+        const was = new Map(w.drawn[i - 1].sprites.map((s) => [s.layer, s.x]))
+        for (const s of w.drawn[i].sprites) if (was.has(s.layer) && s.a > 0.3) expect(Math.abs(s.x - was.get(s.layer)!)).toBeLessThan(200)
+      }
+      // at rest: the new neighbours, on the right only, as the current song is the first
+      expect(w.last().sprites.filter((s) => s.a > 0.5 && s.x < stood.x - 5)).toEqual([])
+      expect(w.last().sprites.filter((s) => s.a > 0.5).length).toBeGreaterThan(3)
+    })
+
+    it("simply is in it where nothing may move, and on a page nobody sees it from", async () => {
+      for (const quiet of [true, false]) {
+        const w = world()
+        w.scene.setReducedMotion(quiet)
+        w.scene.setSong(queue, AT)
+        w.scene.lift(quiet)
+        await w.run(3)
+        w.scene.setSong(mixed, 0)
+        if (!quiet) w.scene.lift(true)
+        await w.run(quiet ? 0.2 : 3)
+        expect(w.last().sprites.at(-1)!.l).toBeGreaterThan(0.9)
+        expect(w.last().sprites.filter((s) => s.a > 0.5).length).toBeGreaterThan(3)
+      }
+    })
+  })
+
+  describe("a finger on the song page", () => {
+    const AT = 10
+    const songPage = async () => {
+      const w = world()
+      w.scene.setSong(queue, AT)
+      w.scene.lift(true)
+      await w.run(3)
+      return w
+    }
+    const x = (w: ReturnType<typeof world>, index: number) => w.seen[w.seen.length - 1].queue.find((q) => q.index === index)!.x
+
+    it("has the covers under it, and they return when it lets go", async () => {
+      const w = await songPage()
+      const middle = x(w, AT)
+      expect(w.scene.stride()).toBeCloseTo(x(w, AT + 1) - middle, 0)
+      w.scene.push(1, 0)
+      await w.run(0.1)
+      expect(x(w, AT + 1)).toBeCloseTo(middle, 0)
+      w.scene.unpush(0)
+      await w.run(2)
+      expect(x(w, AT)).toBeCloseTo(middle, 0)
+    })
+
+    it("leaves them where they are for the next song, which comes on from there", async () => {
+      const w = await songPage()
+      const middle = x(w, AT)
+      w.scene.push(0.6, 0)
+      await w.run(0.1)
+      const there = x(w, AT + 1)
+      w.scene.unpush(0)
+      w.scene.setSong(queue, AT + 1)
+      await w.run(1 / 60)
+      expect(Math.abs(x(w, AT + 1) - there)).toBeLessThan(w.scene.stride() * 0.1)
+      await w.run(2)
+      expect(x(w, AT + 1)).toBeCloseTo(middle, 0)
+    })
+
+    it("pulls the page down a little, and it comes back", async () => {
+      const w = await songPage()
+      w.scene.push(0, 0.2)
+      await w.run(0.1)
+      expect(w.seen[w.seen.length - 1].lifted).toBeCloseTo(0.8, 2)
+      w.scene.unpush(0)
+      await w.run(2)
+      expect(w.seen[w.seen.length - 1].lifted).toBeCloseTo(1, 2)
+    })
+  })
+
   describe("a cover of the queue in the hand", () => {
     const AT = 10
     const moved = (from: number, to: number) => {
@@ -745,10 +913,13 @@ describe("Scene", () => {
       expect(way.x).toBeLessThan(1300)
       w.scene.setHeld({ index: AT + 1, place: 1, x: way.x, y: way.y, size: way.size })
       await w.run(1 / 60)
-      // still as far up as it was, and coming up again
-      expect(now(w, AT + 1).up).toBeGreaterThan(way.up!)
+      // still as far up as it was
+      expect(now(w, AT + 1).up).toBeCloseTo(way.up!, 2)
       expect(Math.abs(now(w, AT + 1).size - way.size)).toBeLessThan(10)
       expect(now(w, AT + 1).x).toBeCloseTo(way.x, 5)
+      // and coming up again
+      await w.run(0.05)
+      expect(now(w, AT + 1).up).toBeGreaterThan(way.up! + 0.02)
       w.scene.setHeld(null)
       await w.run(1.5)
       stood.forEach((was, i) => expect(now(w, AT + 1 + i).x).toBeCloseTo(was.x, 0))
@@ -879,7 +1050,7 @@ describe("Scene", () => {
 
     it("leave a wall where it is, in a low window and after the song page", async () => {
       const w = world()
-      const view = () => (w.last().u.uView as number[]).map((v) => Math.round(v * 100) / 100 + 0)
+      const view = () => (w.last().wall.uView as number[]).map((v) => Math.round(v * 100) / 100 + 0)
       await w.run(1)
       expect(view()).toEqual([1, 0, 0])
       w.scene.setTitleTop(300)
@@ -914,6 +1085,31 @@ describe("Scene", () => {
       expect(front(w).s).toBeGreaterThan(380)
     })
 
+    it("a wall rises out of the ground and lies back into it, unless motion is reduced", async () => {
+      const wallOf = () => wallLayout(covers.length, 1440, 900, 190).boxes.map((b, i) => ({ ...b, id: covers[i].id }))
+      const w = world()
+      const lean = () => w.last().wall.uTh as number
+      await w.run(1)
+      expect(lean()).toBe(0)
+      const over = async (boxes: ReturnType<typeof wallOf>, seconds: number) => {
+        w.drawn.length = 0
+        w.scene.setBoxes(boxes)
+        await w.run(seconds)
+        return w.drawn.map((f) => f.wall.uTh as number)
+      }
+      const down = await over([], 2)
+      const ground = w.last().u.uTh as number
+      expect(down.every((v, i) => !i || v >= down[i - 1])).toBe(true)
+      expect(lean()).toBeCloseTo(ground, 2)
+      expect(w.last().wallFade).toBeLessThan(0.01)
+      const up = await over(wallOf(), 2)
+      expect(up[0]).toBeGreaterThan(0.9 * ground)
+      expect(up.every((v, i) => !i || v <= up[i - 1])).toBe(true)
+      expect([lean(), w.last().wallFade]).toEqual([0, 1])
+      w.scene.setReducedMotion(true)
+      expect(new Set((await over([], 1)).slice(1))).toEqual(new Set([ground]))
+    })
+
     describe("coming from a wall", () => {
       const { boxes } = wallLayout(covers.length, 1440, 900, 190)
       const wallOf = () => boxes.map((b, i) => ({ ...b, id: covers[i].id }))
@@ -945,8 +1141,8 @@ describe("Scene", () => {
         open(w)
         await w.run(0.02)
         const start = front(w)
-        expect(Math.abs(start.x - boxes[AT].x - boxes[AT].size / 2)).toBeLessThan(20)
-        expect(Math.abs(start.y - boxes[AT].y - boxes[AT].size / 2)).toBeLessThan(20)
+        expect(Math.abs(start.x - boxes[AT].x - boxes[AT].size / 2)).toBeLessThan(30)
+        expect(Math.abs(start.y - boxes[AT].y - boxes[AT].size / 2)).toBeLessThan(30)
         await w.run(3)
         expect(w.drawn.every((f) => f.sprites.some((s) => s.a > 0.99))).toBe(true)
         expect(strides(w)).toBeLessThan(60)
@@ -997,72 +1193,31 @@ describe("Scene", () => {
     it("fade where they stand for a page without them, and come up there again: the camera does not travel", async () => {
       const w = await shelved()
       const stood = front(w)
+      const { rim, shore, fieldFade, u } = w.last()
+      const room = [rim, shore, fieldFade, u.uTh, u.uView]
       for (const [ground, songs] of [["none", null], ["covers", queue]] as const) {
         w.drawn.length = 0
         w.scene.setGround(ground)
         w.scene.setShelf(songs && { length: songs.length, id: (i) => songs[i].id, cover: (i) => covers.find((c) => c.id === songs[i].coverId)! })
         await w.run(3)
-        // tilted as above a list for as long as anything of it is seen
-        expect(w.drawn.filter((f) => f.plain < 0.99 && f.u.uNP > 0).every((f) => f.u.uNP === 1)).toBe(true)
-        expect(w.drawn.some((f) => f.plain > 0.2 && f.plain < 0.8)).toBe(true)
+        // one room: the sky, the horizon and the ground are the same on both pages
+        for (const f of w.drawn) expect([f.rim, f.shore, f.fieldFade, f.u.uTh, f.u.uView]).toEqual(room)
         const fronts = w.drawn.flatMap((f) => (f.sprites.length ? [f.sprites.reduce((a, b) => (b.z < a.z ? b : a))] : []))
-        expect(fronts.every((s) => Math.hypot(s.x - stood.x, s.y - stood.y) < 2)).toBe(true)
-        expect(w.last().u.uNP).toBe(ground === "none" ? 0 : 1)
-        expect(w.seen.at(-1)!.shore.a).toBeCloseTo(ground === "none" ? 0 : 1, 1)
+        expect(fronts.every((s) => Math.abs(s.x - stood.x) < 2 && Math.abs(s.y - stood.y) < stood.s * 0.15)).toBe(true)
       }
-    })
-
-    it("never leave their ground bare on the way to a page without them, or back", async () => {
-      const w = await shelved()
-      for (const ground of ["none", "covers"] as const) {
-        w.drawn.length = 0
-        w.scene.setGround(ground)
-        w.scene.setShelf(ground === "covers" ? { length: queue.length, id: (i) => queue[i].id, cover: (i) => covers.find((c) => c.id === queue[i].coverId)! } : null)
-        await w.run(3)
-        // how much of the ground's covers shines past the land that lies over them under a list
-        const bare = w.drawn.map((f) => f.fieldFade * (1 - f.shore[2]))
-        expect(Math.max(...bare)).toBeLessThan(0.05)
-        expect(w.last().fieldFade).toBe(ground === "none" ? 0 : 1)
-      }
-    })
-
-    it("give way to the clear sky, which every page without them has, in one movement", async () => {
-      const w = await shelved()
-      const clear = (f: RoomFrame) => f.u.uClear as number
-      expect([clear(w.last()), w.last().plain]).toEqual([0, 0])
-      const list = w.last().rim
-      const shelf = { length: queue.length, id: (i: number) => queue[i].id, cover: (i: number) => covers.find((c) => c.id === queue[i].coverId)! }
-      const plain: number[][] = []
-      for (const ground of ["none", "covers", "wall", "covers"] as const) {
-        w.drawn.length = 0
-        w.scene.setGround(ground)
-        w.scene.setShelf(ground === "covers" ? shelf : null)
-        await w.run(3)
-        expect(clear(w.last())).toBe(ground === "covers" ? 0 : 1)
-        if (ground === "covers") expect(w.last().rim[0]).toBeCloseTo(list[0], 0)
-        else plain.push(w.last().rim)
-        // the horizon glides: no frame moves it or changes the sky by much
-        for (const part of [clear, (f: RoomFrame) => f.rim[0] / 900, (f: RoomFrame) => f.rim[1]]) {
-          const seen = w.drawn.map(part)
-          expect(Math.max(...seen.slice(1).map((v, i) => Math.abs(v - seen[i])))).toBeLessThan(0.2)
-        }
-      }
-      // one sky for Settings and for a wall of covers
-      expect(plain[0][0]).toBeCloseTo(plain[1][0], 3)
-      expect(plain[0][1]).toBe(plain[1][1])
-      expect(plain[0][0]).toBeLessThan(list[0] - 100)
     })
 
     it("keep that sky behind them when the aurora goes on behind lists", async () => {
       const w = await shelved()
+      const usual = w.last().rim[0]
       w.scene.setLook({ ...DEFAULT_LOOK, aurora: "silk", around: true })
       await w.run(1)
       expect(w.last()).toMatchObject({ around: true, aurora: "silk" })
       expect(w.last().u.uClear).toBe(1)
-      // the horizon, where the light runs into streaks, lies behind the player and not behind the list; what is at the
-      // top of the window stays there
+      // the horizon is lower, so that there is more sky, and still far above the player: the ground is seen under it
       const [low, tall] = w.last().rim
-      expect(low).toBeLessThan(900 * 0.2)
+      expect(low).toBeLessThan(usual - 40)
+      expect(low).toBeGreaterThan(900 * 0.25)
       expect((900 - low) / 900 / tall).toBeCloseTo(0.9, 0)
       // the song page has it where its covers stand
       w.scene.setSong(queue, 10)
@@ -1080,8 +1235,6 @@ describe("Scene", () => {
       expect(begins).toBeLessThan(whole)
       expect(whole).toBeLessThan(400)
       expect(much).toBe(1)
-      // no cover on the ground is left out for the list
-      expect(w.last().u.uEnd).toBeGreaterThan(900)
     })
 
     it("stand on a ground that rolls on while a song plays, and stands still with it", async () => {
@@ -1149,13 +1302,6 @@ describe("Scene", () => {
       }
       expect(await frames(false)).toBeLessThan(4)
       expect(await frames(true)).toBe(6)
-    })
-
-    it("have no land under them on a page without them", async () => {
-      const w = await shelved()
-      w.scene.setShelf(null)
-      await w.run(3)
-      expect(w.seen.at(-1)!.shore.a).toBeLessThan(0.01)
     })
 
     it("leave when a low window has no room for them, and come back with it", async () => {

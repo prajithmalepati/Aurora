@@ -5,9 +5,14 @@ license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.100"
 
+[lints]
+workspace = true
+
 [dependencies]
 rodio = { version = "=0.23.0", default-features = false, features = ["flac", "mp3", "mp4", "vorbis", "wav"] }
 symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "vorbis", "wav", "aac", "isomp4", "alac"] }
+# symphonia has no decoder for Opus
+opus-pure = "0.2.6"
 thiserror = "2"
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }

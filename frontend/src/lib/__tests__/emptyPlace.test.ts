@@ -16,6 +16,9 @@ const ALL: Place[] = [
   { kind: "queue" },
   { kind: "mix" },
   { kind: "query" },
+  { kind: "offline", name: "Shelf" },
+  { kind: "source-off", name: "Shelf" },
+  { kind: "yt-dlp", said: "yt-dlp was not found on this computer.", missing: true, busy: false },
   { kind: "unreadable", what: "history" },
 ]
 
@@ -26,6 +29,10 @@ describe("emptyPlace", () => {
       expect(title, place.kind).toMatch(/\.$/)
       expect(hint, place.kind).toMatch(/\.$/)
     }
+  })
+
+  it("says where to search in one sentence", () => {
+    expect(emptyPlace({ kind: "to-search", name: "Shelf" })).toEqual({ title: "Search Shelf for a song or an artist." })
   })
 
   it("names what was searched for", () => {

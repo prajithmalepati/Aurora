@@ -31,6 +31,8 @@ export interface SeekStringProps {
   disabled?: boolean
   /** the wave swings wider */
   large?: boolean
+  /** it lies in a pane that is mostly this bar */
+  groove?: boolean
   className?: string
 }
 
@@ -127,12 +129,13 @@ class Painter {
     this.light.t = held || this.over !== null ? 1 : 0
     this.grown.t = this.live().large ? 1 : 0
     if (this.shaped !== levels) {
+      const grown = !!(this.shaped && levels && (this.shaped.coming || levels.coming))
       this.shaped = levels
-      this.wave.fit(levels, duration, this.width)
+      this.wave.fit(levels, duration, this.width, grown)
     }
     if (reduced) this.flow.v = this.flow.s = 0
     let moving = false
-    for (const p of [this.flow, this.grab, this.light, this.grown]) for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+    for (const p of [this.flow, this.grab, this.light, this.grown]) moving = step(p, dt) || moving
 
     const position = this.position()
     this.wave.hear(now, levelsAt(levels, position, this.levels), playing || held, mode === "calm")
@@ -177,6 +180,7 @@ class Painter {
       flow: flow * (1 + 0.3 * this.grown.v),
       grab: this.grab.v,
       pointer: [this.lightAt, light],
+      groove: this.live().groove,
       inks: this.inks,
     })
   }
@@ -295,7 +299,7 @@ export function SeekString(props: SeekStringProps) {
           if (disabled || event.button || !p || duration <= 0) return
           event.preventDefault()
           event.currentTarget.setPointerCapture(event.pointerId)
-          input.current!.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+          input.current!.focus({ preventScroll: true, focusVisible: false })
           p.drag = at(event.clientX) * duration
           setDragging(true)
           point(event.clientX)

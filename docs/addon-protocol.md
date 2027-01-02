@@ -5,7 +5,7 @@ Adopts the **EclipseMusic/BeatBoss-compatible** protocol with Aurora-specific ex
 
 ## Design Principles
 
-- **Protocol client only.** Aurora ships zero sources, zero scrapers, zero bundled addons.
+- **Protocol client only.** Aurora ships zero scrapers and zero bundled addons. YouTube, which works through a program the listener installs, does not use this protocol.
 - **Source-neutral.** All examples use hypothetical CC-licensed catalogs.
 - **Hybrid library.** Addon tracks become normal songs — taggable, filterable, playlistable.
 - **Security first.** All outbound requests pass SSRF validation (see §7).

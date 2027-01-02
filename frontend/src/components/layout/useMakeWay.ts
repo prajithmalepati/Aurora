@@ -2,6 +2,7 @@
    A side panel lies over the page. The one thing that makes way for it is the head's buttons: they slide left by what the
    panel would cover, with the panel, where there is room for that. */
 import { useLayoutEffect, useRef, type RefObject } from "react"
+import { phoneShape } from "@/lib/phone"
 import { prefersStill } from "@/lib/prefersStill"
 import { useStage } from "@/night/stage"
 import { usePanelStore } from "@/stores/panelStore"
@@ -10,7 +11,7 @@ import { usePanelStore } from "@/stores/panelStore"
 const GAP = 12
 
 /** Where the panel's left edge comes to stand (see .side-well and .side-panel). */
-export const panelEdge = (width: number) => width - 16 - Math.min(384, Math.min(440, width) - 32)
+const panelEdge = (width: number) => width - 16 - Math.min(384, Math.min(440, width) - 32)
 
 /** How the panel moves. */
 const COMES: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
@@ -66,6 +67,8 @@ function fit(head: HTMLElement, rows: HTMLElement[], end: number, stands: (heigh
 /** The head without a panel. */
 function settle(head: HTMLElement, rows: HTMLElement[]) {
   free(head)
+  // a phone's head has its lines from phone.css, and there a panel lies over all of it
+  if (phoneShape()) return
   if (!head.matches(".shelf-head")) return
   const height = head.offsetHeight
   // a sentence that gets more room may need a line less
@@ -75,6 +78,7 @@ function settle(head: HTMLElement, rows: HTMLElement[]) {
 /** Give the head the panel's room, if its parts still stand beside each other then, in as many lines as before. */
 function makeRoom(head: HTMLElement, rows: HTMLElement[]) {
   settle(head, rows)
+  if (phoneShape()) return
   const end = panelEdge(document.documentElement.clientWidth) - GAP
   const room = head.getBoundingClientRect().right - end
   if (room <= parseFloat(getComputedStyle(head).paddingRight || "0")) return
@@ -149,7 +153,6 @@ export function useMakeWay(head: RefObject<HTMLElement | null>, changes: unknown
       observer.disconnect()
       news?.disconnect()
     }
-    // the head is laid out again when what it holds changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the head is laid out again when what it holds changes
   }, [out, ...changes])
 }

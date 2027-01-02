@@ -77,7 +77,6 @@ export function useKeyboardShortcuts() {
     playlistsRef.current = playlists
   }, [volume, view, playlists])
 
-  const openOverlay = useCallback(() => setIsOverlayOpen(true), [])
   const closeOverlay = useCallback(() => setIsOverlayOpen(false), [])
 
   useEffect(() => {
@@ -179,7 +178,7 @@ export function useKeyboardShortcuts() {
       previous: goBack,
       shuffle: () => toggleShuffle(),
       repeat: () => cycleRepeat(),
-      settings: () => setView(viewRef.current.kind === "settings" ? { kind: "all-songs" } : { kind: "settings" }),
+      settings: () => (viewRef.current.kind === "settings" ? useSongStore.getState().leaveSettings() : setView({ kind: "settings" })),
       "open-settings": (e) => {
         e.preventDefault()
         stage.lift(false)
@@ -204,7 +203,6 @@ export function useKeyboardShortcuts() {
 
   return {
     isOverlayOpen,
-    openOverlay,
     closeOverlay,
   }
 }

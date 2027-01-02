@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
@@ -109,6 +109,27 @@ pub(super) fn add_missing(conn: &Connection, old_id: i64, new_id: i64) -> Result
     Ok(())
 }
 
+/// What was typed for this song in another library, in the fields nobody typed in here. False when there are none.
+pub(super) fn add_typed(conn: &Connection, id: i64, fields: &Map<String, Json>) -> Result<bool, EditError> {
+    let row = Row::read(conn, id)?;
+    let mut marks = row.marks();
+    let mut columns: Vec<(&str, Value)> = Vec::new();
+    for field in FIELDS {
+        let Some(value) = fields.get(field).filter(|_| !marks.contains_key(field)) else { continue };
+        let value = typed(field, value)?;
+        if row.words.get(field) != Some(&value) {
+            marks.insert(field.to_string(), row.unedited(field));
+            columns.push((field, value));
+            columns.extend(beside(field).map(|column| (column, Value::Null)));
+        }
+    }
+    if columns.is_empty() {
+        return Ok(false);
+    }
+    write(conn, id, &columns, Some(Json::Object(marks).to_string()), &chrono_now())?;
+    Ok(true)
+}
+
 #[derive(Debug)]
 pub enum EditError {
     /// One of the songs is not in the library; nothing was changed.
@@ -170,7 +191,7 @@ fn typed(field: &str, value: &Json) -> Result<Value, EditError> {
     }
 }
 
-fn to_json(value: &Value) -> Json {
+pub(super) fn to_json(value: &Value) -> Json {
     match value {
         Value::Integer(n) => Json::from(*n),
         Value::Real(n) => Json::from(*n),
@@ -266,10 +287,6 @@ fn write(
     Ok(())
 }
 
-fn write_tx(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
-    Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
-}
-
 /// Change these fields of these songs, all or nothing, and mark what changed.
 /// Returns what Undo needs, for the songs that did change.
 pub fn edit(conn: &Connection, ids: &[i64], fields: &Map<String, Json>) -> Result<Vec<Before>, EditError> {
@@ -278,7 +295,7 @@ pub fn edit(conn: &Connection, ids: &[i64], fields: &Map<String, Json>) -> Resul
         let field = FIELDS.into_iter().find(|f| f == name).ok_or(EditError::Invalid("Unknown field"))?;
         wanted.push((field, typed(field, value)?));
     }
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let now = chrono_now();
     let mut before = Vec::new();
     for &id in ids {
@@ -311,7 +328,7 @@ pub fn edit(conn: &Connection, ids: &[i64], fields: &Map<String, Json>) -> Resul
 /// Undo of [`edit`] and [`take_file`]: the old values and the old marks.
 /// Songs that have left the library are skipped. Returns the ids put back.
 pub fn restore(conn: &Connection, before: &[Before]) -> Result<Vec<i64>, EditError> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let now = chrono_now();
     let mut done = Vec::new();
     for song in before {
@@ -352,7 +369,7 @@ pub fn read_file(path: &str) -> Option<ScannedMetadata> {
 /// without it (a server's song) those noted in the marks do, and only the
 /// artist lists wait for the next sync.
 pub fn take_file(conn: &Connection, id: i64, file: Option<&ScannedMetadata>) -> Result<Before, EditError> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let row = Row::read(&tx, id)?;
     let noted = || {
         let marks = row.marks();

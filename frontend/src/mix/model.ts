@@ -1,12 +1,13 @@
 /* What the wall shows for a set of picks. Pure: ported from the prototype's shared filters and wall layout. */
-import { fold, type Arrange, type GroupId, type LibraryIndex } from "./index"
+import { finder } from "@/lib/finder"
+import type { Arrange, GroupId, LibraryIndex } from "./index"
 
 export type PickMode = 1 | -1
 
 export const GROUPS: readonly { id: GroupId; label: string; multi: boolean }[] = [
   { id: "genre", label: "Genre", multi: true },
   { id: "era", label: "Era", multi: false },
-  { id: "artist", label: "Artist", multi: false },
+  { id: "artist", label: "Artist", multi: true },
   { id: "playlist", label: "Playlist", multi: true },
   { id: "tag", label: "Tag", multi: true },
   { id: "length", label: "Length", multi: false },
@@ -127,14 +128,14 @@ export interface Evaluation {
   counts: Record<GroupId, Int32Array>
 }
 
-export function evaluate(index: LibraryIndex, state: MixState): Evaluation {
-  const words = fold(state.q).split(/\s+/).filter(Boolean)
+function evaluate(index: LibraryIndex, state: MixState): Evaluation {
+  const found = state.q.trim() ? finder(state.q) : null
   const tests = GROUPS.map((g) => prepare(index, state, g.id))
   const matched = new Uint8Array(index.size)
   let total = 0
   let duration = 0
   for (let song = 0; song < index.size; song++) {
-    if (words.length && !words.every((w) => index.search[song].includes(w))) continue
+    if (found && !found(index.search[song])) continue
     let failures = 0
     let failed = -1
     for (let g = 0; g < tests.length; g++) {

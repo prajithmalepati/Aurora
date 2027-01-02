@@ -49,6 +49,8 @@ describe("covers", () => {
   })
 
   it("of an add-on go through the proxy under its name", () => {
+    expect(coverAddress({ source: "addon:aurora.youtube", artwork_url: "https://img.example/a.png" }, 480)).toMatch(/&size=480$/)
+    expect(coverAddress({ source: "addon:org.example", artwork_url: "https://img.example/a.png" }, 480)).not.toContain("size")
     expect(coverSrc({ source: "addon:org.example", artwork_url: "https://img.example/a.png" }, 160)).toBe(
       "http://127.0.0.1:8001/api/addons/artwork?url=https%3A%2F%2Fimg.example%2Fa.png&addon=org.example&token=t",
     )
@@ -60,6 +62,24 @@ describe("streamUrl", () => {
     expect(streamUrl({ id: 7, source: "local_scan" })).toBe("http://127.0.0.1:8001/api/songs/7/stream?token=t")
     expect(streamUrl({ id: 7, source: "server:3" })).toBe("http://127.0.0.1:8001/api/songs/7/remote-stream?token=t")
     expect(streamUrl({ id: 7, source: "addon:x" })).toBeNull()
+  })
+})
+
+describe("Opus", () => {
+  const paths = async (answer: string) => {
+    vi.resetModules()
+    vi.stubGlobal("Audio", class { canPlayType = (type: string) => (type === 'audio/webm; codecs="opus"' ? answer : "") })
+    const { OPUS, soundPath } = await import("@/lib/songSource")
+    vi.unstubAllGlobals()
+    const youtube = { source: "addon:aurora.youtube", external_id: "a" }
+    return [OPUS, soundPath({ id: -1, ...youtube }), soundPath({ id: 7, ...youtube }), soundPath({ id: 7, source: "server:3" }), soundPath({ id: 7 })]
+  }
+
+  it("is asked for where the window plays it, and only of a source that comes with Aurora", async () => {
+    const others = ["/api/songs/7/remote-stream", "/api/songs/7/stream"]
+    const plain = ["/api/addons/aurora.youtube/listen/a", "/api/songs/7/remote-stream"]
+    expect(await paths("probably")).toEqual(["?opus=true", ...plain.map((path) => `${path}?opus=true`), ...others])
+    expect(await paths("")).toEqual(["", ...plain, ...others])
   })
 })
 

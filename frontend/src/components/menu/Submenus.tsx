@@ -1,15 +1,17 @@
 /* The two lists beside the menu: playlists to add to, and tags to give or take. */
 import { useEffect, useRef, useState } from "react"
-import { Check, Minus, Plus, type LucideIcon } from "lucide-react"
+import { Check, Minus, Plus } from "lucide-react"
+import { PlaylistPicture } from "@/components/playlists/PlaylistPicture"
 import { errorMessage } from "@/lib/errorMessage"
+import { touched } from "@/lib/phone"
 import { toast } from "@/lib/toast"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
 import type { Song } from "@/types"
 import { addToPlaylist, newPlaylist, setTag } from "./actions"
-import { closeMenu } from "./store"
-import { byIds } from "./targets"
-import type { Target } from "./types"
+import { closeMenu } from "@/stores/menuStore"
+import { byIds } from "@/lib/songsByIds"
+import type { Target } from "@/lib/menuTarget"
 
 type MusicTarget = Exclude<Target, { kind: "setting" }>
 
@@ -17,15 +19,19 @@ const failed = (e: unknown) => toast.error(errorMessage(e) ?? "That did not work
 
 const holds = (text: string, part: string) => text.toLowerCase().includes(part.trim().toLowerCase())
 
-function Field({ value, onChange, onEnter, placeholder }: {
+function Field({ value, onChange, onEnter, placeholder, search = false }: {
   value: string
   onChange: (value: string) => void
   onEnter: () => void
   placeholder: string
+  /** The list below it is there already: a finger gets the keyboard when it asks for it. */
+  search?: boolean
 }) {
   const ref = useRef<HTMLInputElement>(null)
   // after the list has its place: an unplaced one cannot take the focus
-  useEffect(() => ref.current?.focus({ preventScroll: true }), [placeholder])
+  useEffect(() => {
+    if (!search || !touched()) ref.current?.focus({ preventScroll: true })
+  }, [placeholder, search])
   return (
     <input
       ref={ref}
@@ -45,7 +51,7 @@ function Field({ value, onChange, onEnter, placeholder }: {
   )
 }
 
-export function PlaylistList({ target, icon: Icon }: { target: MusicTarget; icon: LucideIcon }) {
+export function PlaylistList({ target }: { target: MusicTarget }) {
   const playlists = usePlaylistStore((s) => s.playlists)
   const [search, setSearch] = useState("")
   const [naming, setNaming] = useState(false)
@@ -74,13 +80,11 @@ export function PlaylistList({ target, icon: Icon }: { target: MusicTarget; icon
   }
   return (
     <>
-      <Field value={search} onChange={setSearch} placeholder="Search playlists" onEnter={() => shown[0] && add(shown[0])} />
+      <Field search value={search} onChange={setSearch} placeholder="Search playlists" onEnter={() => shown[0] && add(shown[0])} />
       <div className="app-menu-list">
         {shown.map((p) => (
           <button key={p.id} type="button" role="menuitem" tabIndex={-1} data-item="" className="menu-item" onClick={() => add(p)}>
-            <span className="app-menu-icon" aria-hidden="true">
-              <Icon size={16} strokeWidth={1.75} />
-            </span>
+            <span className="app-menu-picture" aria-hidden="true"><PlaylistPicture playlist={p} /></span>
             <span className="app-menu-name">{p.name}</span>
             <span className="app-menu-count">{p.song_count}</span>
           </button>
@@ -142,6 +146,7 @@ export function TagList({ target }: { target: MusicTarget }) {
   return (
     <>
       <Field
+        search
         value={search}
         onChange={setSearch}
         placeholder="Find or add a tag"

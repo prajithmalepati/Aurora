@@ -9,7 +9,7 @@ import { CoverImage } from "@/components/ui/CoverImage"
 
 interface OnlineResultsProps {
   searchQuery: string
-  /** `null` is all sources, `addon:<id>` that add-on; under any other no add-on is asked */
+  /** `null` is all add-ons somebody added, `addon:<id>` that one; under any other no add-on is asked */
   source: string | null
 }
 
@@ -23,7 +23,7 @@ export function OnlineResults({ searchQuery, source }: OnlineResultsProps) {
   /** By `addon:track`: on its way into the library, or there. */
   const [adding, setAdding] = useState<Record<string, "pending" | "saved" | undefined>>({})
 
-  const enabledAddons = addons.filter((a) => a.enabled && (source === null || source === `addon:${a.id}`))
+  const enabledAddons = addons.filter((a) => a.enabled && (source === null ? !a.built_in : source === `addon:${a.id}`))
   const asked = JSON.stringify(enabledAddons.map((a) => a.id))
   const hasResults = Object.keys(searchResults).length > 0
 
@@ -40,7 +40,7 @@ export function OnlineResults({ searchQuery, source }: OnlineResultsProps) {
       clearTimeout(timer)
       leaveSearch()
     }
-  }, [searchQuery, asked]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [searchQuery, asked]) // eslint-disable-line react-hooks/exhaustive-deps -- `asked` stands for the addons, whose list is a new one with every drawing
 
   const handleSave = async (addonId: string, track: AddonSearchTrack) => {
     const key = `${addonId}:${track.id}`

@@ -8,7 +8,7 @@ const GUJARATI: u32 = 0xa80;
 const TAMIL: u32 = 0xb80;
 const TELUGU: u32 = 0xc00;
 
-pub fn is_indic(c: char) -> bool {
+pub(crate) fn is_indic(c: char) -> bool {
     // the two full stops (danda) stand in Devanagari and serve them all
     matches!(c, '\u{900}'..='\u{d7f}')
 }
@@ -200,7 +200,7 @@ fn word(chars: &[char]) -> String {
     out
 }
 
-pub fn read(line: &str) -> String {
+pub(crate) fn read(line: &str) -> String {
     let mut out = String::new();
     let mut held: Vec<char> = Vec::new();
     // a space ends the last word

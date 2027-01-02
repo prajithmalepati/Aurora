@@ -1,3 +1,5 @@
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
+
 use aurora_audio::{Engine, Event, Meter, NullOutput, Reason};
 use crossbeam_channel::Receiver;
 use std::path::PathBuf;
@@ -100,6 +102,7 @@ fn every_decodable_format_loads_plays_and_ends() {
         "tone_24_192.flac",
         "tone.mp3",
         "tone.ogg",
+        "tone.opus",
         "tone.m4a",
         "tone_alac.m4a",
         "tone.wav",
@@ -121,18 +124,16 @@ fn every_decodable_format_loads_plays_and_ends() {
 }
 
 #[test]
-fn opus_load_is_a_load_error_event_not_a_panic() {
+fn opus_seek_lands_within_50ms_measured_from_decoded_audio() {
     let h = harness(FAST);
-    assert!(h.engine.load("a", &fixture("tone.opus")).is_err());
-    let evs = h.collect(0.1);
-    assert!(
-        evs.iter()
-            .any(|e| matches!(e, Event::LoadError { voice, .. } if voice == "a")),
-        "{evs:?}"
-    );
-    assert!(!h.engine.is_loaded("a"));
-    h.engine.play("a"); // no-op, must not panic or hang
-    assert!(!h.engine.is_playing("a"));
+    h.engine.load("a", &fixture("step_3s.opus")).unwrap();
+    for (target, expect) in [(2.5, 0.5), (2.1, 0.9), (0.5, 1.0), (2.8, 0.2)] {
+        let heard = heard_after_seek(&h, target);
+        assert!((heard - expect).abs() <= 0.05, "seek {target}: heard {heard}, want {expect}");
+        let p = h.engine.position("a");
+        assert!((p - 3.0).abs() <= 0.05, "{p}");
+    }
+    assert_eq!(h.ends("a", 0.2), 0, "no second End");
 }
 
 #[test]
@@ -605,8 +606,6 @@ fn voices_are_independent() {
     assert!(h.engine.is_playing("a"), "unloading b leaves a alone");
 }
 
-// ------------------------------------------------- review-round tests
-
 /// Seconds of tone heard after seeking into `step_3s.flac` (2 s silence, then 1 s tone)
 /// and playing to the end: measured from decoded audio, not from `position()`.
 fn heard_after_seek(h: &H, target: f64) -> f64 {
@@ -667,8 +666,11 @@ fn fade_out_attenuates_the_mix_mid_ramp() {
     let h = harness(REAL);
     h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
     h.engine.play("a");
+    let began = Instant::now();
     h.engine.fade("a", 1.0, 0.0, 800);
     std::thread::sleep(Duration::from_millis(60));
+    // a busy computer sleeps longer than asked
+    let down = began.elapsed().as_secs_f32() / 0.8;
     h.meter.reset();
     std::thread::sleep(Duration::from_millis(100));
     let early = h.meter.peak();
@@ -677,8 +679,8 @@ fn fade_out_attenuates_the_mix_mid_ramp() {
     std::thread::sleep(Duration::from_millis(100));
     let late = h.meter.peak();
     assert!(
-        early > 0.08,
-        "start of the ramp is near full level: {early}"
+        early > 0.08 * (1.0 - down),
+        "the level follows the ramp from its start: {early}, {down} of the way down"
     );
     assert!(
         late < early * 0.4,

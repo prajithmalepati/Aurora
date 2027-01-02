@@ -14,10 +14,10 @@ use anyhow::Result;
 use rusqlite::Connection;
 
 /// Current schema version — derived from the migration ladder length.
-pub const CURRENT_VERSION: i64 = MIGRATIONS.len() as i64;
+pub(crate) const CURRENT_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// INIT_SQL — creates all tables and indexes.
-pub const INIT_SQL: &str = r#"
+pub(crate) const INIT_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
 
@@ -409,13 +409,85 @@ const MIGRATIONS: &[Migration] = &[
              AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.album') END IS NULL",
         ],
     },
+    // Version 12 (v2.4): what a source outside of the library has for a waiting song (db/waiting.rs, `Outside`).
+    Migration { version: 12, stmts: &["ALTER TABLE playlist_missing ADD COLUMN outside TEXT"] },
+    // Version 13 (v2.4): when a source was last asked for a waiting song and did not have it. Songs from YouTube without
+    // lyrics are looked up again: they were asked about with the names of the video.
+    Migration {
+        version: 13,
+        stmts: &[
+            "ALTER TABLE playlist_missing ADD COLUMN not_found_at TEXT",
+            "DELETE FROM lyrics_cache WHERE source = 'none' AND song_id IN (SELECT id FROM songs WHERE source = 'addon:aurora.youtube')",
+        ],
+    },
+    // Version 14 (v2.4): songs a list brought in and that a source plays are songs of the library (db/sought.rs), and a list
+    // says more about each. What was found for waiting rows goes over.
+    Migration {
+        version: 14,
+        stmts: &[
+            // line: the path in the list it came with; refused: files it is not; chosen: the listener said which one it is
+            "CREATE TABLE IF NOT EXISTS sought (
+                song_id INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
+                line    TEXT,
+                refused TEXT,
+                chosen  INTEGER NOT NULL DEFAULT 0
+            )",
+            // db/queries.rs, `Facts`
+            "ALTER TABLE playlist_missing ADD COLUMN facts TEXT",
+            "INSERT INTO songs (title, artist, album, album_tag, duration, source, external_id, artwork_url, isrc, mbid, created_at, updated_at) \
+             SELECT m.title, m.artist, aurora_album(m.album), NULLIF(m.album, aurora_album(m.album)), m.duration, 'addon:aurora.youtube', json_extract(m.outside, '$.id'), \
+             json_extract(m.outside, '$.cover'), m.isrc, m.mbid, m.added_at, m.added_at FROM playlist_missing m \
+             WHERE json_extract(m.outside, '$.id') NOT IN (SELECT external_id FROM songs WHERE source = 'addon:aurora.youtube' AND external_id IS NOT NULL) \
+             GROUP BY json_extract(m.outside, '$.id')",
+            "INSERT OR IGNORE INTO sought (song_id, line, refused, chosen) \
+             SELECT s.id, m.line, m.refused, COALESCE(json_extract(m.outside, '$.chosen'), 0) \
+             FROM playlist_missing m JOIN songs s ON s.source = 'addon:aurora.youtube' AND s.external_id = json_extract(m.outside, '$.id')",
+            "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \
+             SELECT m.playlist_id, s.id, m.position, m.added_at, m.start_time_ms, m.end_time_ms \
+             FROM playlist_missing m JOIN songs s ON s.source = 'addon:aurora.youtube' AND s.external_id = json_extract(m.outside, '$.id')",
+            "DELETE FROM playlist_missing WHERE json_extract(outside, '$.id') IS NOT NULL",
+            "ALTER TABLE playlist_missing DROP COLUMN outside",
+            "ALTER TABLE playlist_missing DROP COLUMN not_found_at",
+        ],
+    },
+    // Version 15 (v2.4): a soundtrack has the name of its film (album_name.rs). An album a person typed stays.
+    Migration {
+        version: 15,
+        stmts: &["UPDATE songs SET album_tag = COALESCE(album_tag, album), album = aurora_album(COALESCE(album_tag, album)) \
+             WHERE aurora_album(COALESCE(album_tag, album)) <> album \
+             AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.album') END IS NULL"],
+    },
+    // Version 16 (v2.4): how much later than their times say a song's words are sung, as the listener has set it.
+    Migration {
+        version: 16,
+        stmts: &["CREATE TABLE IF NOT EXISTS lyrics_shift (song_id INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE, ms INTEGER NOT NULL)"],
+    },
+    // Version 17 (v2.4): `artist` names everybody the file names. It was the first of them, and "AC/DC" was "AC". Until
+    // the files are read again (scanner/backfill.rs, servers.rs) the names stand there one by one.
+    Migration {
+        version: 17,
+        stmts: &[
+            "UPDATE songs SET artist = (SELECT group_concat(value, ', ') FROM json_each(songs.artists)), \
+             metadata_version = CASE WHEN source LIKE 'server:%' THEN 0 ELSE MIN(metadata_version, 1) END \
+             WHERE CASE WHEN json_valid(artists) THEN json_array_length(artists) ELSE 0 END > 1 \
+             AND (source NOT LIKE 'server:%' AND file_path IS NOT NULL \
+                  OR source IN (SELECT 'server:' || id FROM servers WHERE kind = 'webdav'))",
+            "UPDATE songs SET album_artist = aurora_credit(album_artist) \
+             WHERE aurora_credit(album_artist) <> album_artist AND source NOT LIKE 'server:%' \
+             AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.album_artist') END IS NULL",
+            // what a person typed stays; what the file says beside it is read again
+            "UPDATE songs SET metadata_version = MIN(metadata_version, 1) \
+             WHERE CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.artist') END IS NOT NULL \
+             AND source NOT LIKE 'server:%' AND file_path IS NOT NULL",
+        ],
+    },
 ];
 
 /// First version applied atomically (statements + stamp in one transaction).
 const FIRST_TRANSACTIONAL_VERSION: i64 = 6;
 
 /// Run the PRAGMA user_version migration ladder up to CURRENT_VERSION.
-pub fn run_migrations(conn: &Connection) -> Result<()> {
+pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
     run_migrations_to(conn, CURRENT_VERSION)
 }
 
@@ -905,7 +977,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 11);
+        assert_eq!(CURRENT_VERSION, 17);
     }
 
     #[test]
@@ -1186,6 +1258,16 @@ mod tests {
     }
 
     #[test]
+    fn a_library_of_the_version_before_this_one_is_copied_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v10_file(tmp.path());
+        run_migrations_to(&Connection::open(&db_path).unwrap(), CURRENT_VERSION - 1).unwrap();
+        drop(crate::db::open_and_migrate(&db_path).unwrap());
+        let copy = tmp.path().join(format!("aurora.db.pre-v{CURRENT_VERSION}.bak"));
+        assert_eq!(user_version(&Connection::open(copy).unwrap()), CURRENT_VERSION - 1);
+    }
+
+    #[test]
     fn libraries_of_8_and_9_get_the_marks_once_with_one_backup_and_every_row() {
         for (make, from, bak) in [
             (v8_file as fn(&std::path::Path) -> std::path::PathBuf, 8, "aurora.db.pre-v9.bak"),
@@ -1270,6 +1352,66 @@ mod tests {
     }
 
     #[test]
+    fn a_v11_library_is_backed_up_once_and_keeps_its_waiting_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v10_file(tmp.path());
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 11).unwrap();
+        conn.execute_batch(
+            "INSERT INTO playlists (id, name, created_at, updated_at) VALUES (77, 'P', 'x', 'x');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, added_at) VALUES (77, 0, 'Gone', 'A', 'x');",
+        )
+        .unwrap();
+        drop(conn);
+        for _ in 0..2 {
+            let conn = crate::db::open_and_migrate(&db_path).unwrap();
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
+            let row = conn.query_row("SELECT title, facts FROM playlist_missing", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
+            assert_eq!(row.unwrap(), ("Gone".to_string(), None));
+        }
+        assert_eq!(user_version(&Connection::open(tmp.path().join("aurora.db.pre-v12.bak")).unwrap()), 11);
+        let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
+        assert_eq!(copies, ["aurora.db.pre-v12.bak"]);
+    }
+
+    #[test]
+    fn a_v12_library_is_backed_up_once_and_keeps_what_was_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v10_file(tmp.path());
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 12).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO playlists (id, name, created_at, updated_at) VALUES (77, 'P', 'x', 'x');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, added_at, outside) VALUES
+               (77, 0, 'Gone', 'A', 'x', NULL), (77, 1, 'One', 'A', 'x', '{"id":"aaaaaaaaaa1","cover":"c"}'),
+               (77, 2, 'Two', 'A', 'x', '{"id":"aaaaaaaaaa2","cover":null,"chosen":true}');
+             INSERT INTO songs (id, title, artist, source, created_at, updated_at) VALUES
+               (901, 'a', 'b', 'addon:aurora.youtube', 'x', 'x'), (902, 'a', 'b', 'addon:other', 'x', 'x');
+             INSERT INTO lyrics_cache (song_id, source, fetched_at) VALUES (901, 'none', 1), (902, 'none', 1);"#,
+        )
+        .unwrap();
+        drop(conn);
+        for _ in 0..2 {
+            let conn = crate::db::open_and_migrate(&db_path).unwrap();
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
+            let text = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+            assert_eq!(text("SELECT group_concat(title || position) FROM playlist_missing"), "Gone0");
+            assert_eq!(
+                text(
+                    "SELECT group_concat(p.position || title || external_id || IFNULL(artwork_url, '-') || chosen, ' ' ORDER BY p.position) \
+                     FROM playlist_songs p JOIN songs s ON s.id = p.song_id JOIN sought o ON o.song_id = s.id"
+                ),
+                "1Oneaaaaaaaaaa1c0 2Twoaaaaaaaaaa2-1"
+            );
+            let left = conn.query_row("SELECT group_concat(song_id) FROM lyrics_cache WHERE song_id > 900", [], |r| r.get::<_, String>(0));
+            assert_eq!(left.unwrap(), "902");
+        }
+        assert_eq!(user_version(&Connection::open(tmp.path().join("aurora.db.pre-v13.bak")).unwrap()), 12);
+        let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
+        assert_eq!(copies, ["aurora.db.pre-v13.bak"]);
+    }
+
+    #[test]
     fn songs_of_a_v10_library_go_under_their_film_once() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v10_file(tmp.path());
@@ -1282,7 +1424,7 @@ mod tests {
                (3, 'c', 'A', 'c (From "My Name")', '/m/c.mp3', 'local_scan', NULL, '{"album":"c (From \"Harbor Lights\")"}', 'x', 'x'),
                (4, 'd', 'A', 'd (From Harbor Lights)', '/m/d.mp3', 'local_scan', NULL, NULL, 'x', 'x'),
                (5, 'e', 'A', NULL, '/m/e.mp3', 'local_scan', NULL, NULL, 'x', 'x'),
-               (6, 'f', 'A', 'f (From "Harbor Lights")', NULL, 'addon:x', 's6', NULL, 'x', 'x');"#,
+               (6, 'f', 'A', 'Harbor Lights (Original Motion Picture Soundtrack)', NULL, 'addon:x', 's6', NULL, 'x', 'x');"#,
         )
         .unwrap();
         drop(old);
@@ -1305,7 +1447,7 @@ mod tests {
                     row(r#"c (From "My Name")"#, None),
                     row("d (From Harbor Lights)", None),
                     (None, None, "x".to_string()),
-                    row(r#"f (From "Harbor Lights")"#, None),
+                    row("Harbor Lights", Some("Harbor Lights (Original Motion Picture Soundtrack)")),
                 ]
             );
             // the next start does not look again

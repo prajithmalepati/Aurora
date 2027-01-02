@@ -1,4 +1,5 @@
-//! U12d server hardening tests.
+//! Server hardening tests.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -446,8 +447,9 @@ async fn song_search_escapes_like_wildcards() {
     for t in ["100% Pure", "1000 Pure", "a_b", "axb", "back\\slash"] {
         make_song(&app, t, "Art").await;
     }
-    assert_eq!(search_titles(&app, "100%").await, vec!["100% Pure"]);
-    assert_eq!(search_titles(&app, "a_b").await, vec!["a_b"]);
+    // with a letter or a digit in it a sign does not count, and a word may go on
+    assert_eq!(search_titles(&app, "100%").await, vec!["100% Pure", "1000 Pure"]);
+    assert_eq!(search_titles(&app, "_").await, vec!["a_b"]);
     assert_eq!(search_titles(&app, "\\").await, vec!["back\\slash"]);
     assert_eq!(search_titles(&app, "%").await, vec!["100% Pure"]);
 }
@@ -587,6 +589,19 @@ async fn songs_without_an_album_artist_join_the_folders_only_one() {
         [tile("Mixed", "The Band", 2), tile("Two", "Ed", 1), tile("Two", "One", 1), tile("Two", "Other", 1)]
     );
     assert_eq!(opened(&app, "Mixed", "Ben").await, (vec!["a".to_string(), "b".to_string()], "The Band".to_string()));
+}
+
+#[tokio::test]
+async fn an_album_is_by_whom_every_song_names_first() {
+    let app = app_with_filed(&[
+        ("a", "Ann", None, "Duets", Some("/m/duets/a.flac"), "local"),
+        ("b", "Ann, Ben", None, "Duets", Some("/m/duets/b.flac"), "local"),
+        ("c", "Ann & Cy feat. Ed", None, "Duets", Some("/m/duets/c.flac"), "local"),
+        ("d", "Ann & Cy", None, "Pair", Some("/m/pair/d.flac"), "local"),
+        ("e", "Ann & Cy feat. Ed", None, "Pair", Some("/m/pair/e.flac"), "local"),
+    ])
+    .await;
+    assert_eq!(wall(&app).await, [tile("Duets", "Ann", 3), tile("Pair", "Ann & Cy", 2)]);
 }
 
 #[tokio::test]

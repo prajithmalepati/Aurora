@@ -1,6 +1,7 @@
 //! One-off backfill of tag fields (year, genre, track, disc, album artist)
 //! for rows scanned before those columns existed (`metadata_version = 0`), and
-//! of the recording's ids for rows read before these were taken (1). A row of a
+//! of the recording's ids and of all its artists for rows read before these
+//! were taken (1). A row of a
 //! file has 3 when all is read; 2 belongs to files in cloud storage.
 //!
 //! Tags-only read: no waveform decode, album art or colour work.
@@ -26,6 +27,8 @@ pub struct BackfillStats {
     pub unreadable: usize,
     /// Files absent right now (offline drive); left as they are for later.
     pub absent: usize,
+    /// Songs that name their artists differently now.
+    pub renamed: usize,
     pub batches: usize,
 }
 
@@ -71,13 +74,14 @@ fn backfill_with_retry(
                 other => break other?,
             }
         };
-        let Some((new_last, filled, unreadable, absent)) = batch else {
+        let Some((new_last, [filled, unreadable, absent, renamed])) = batch else {
             break;
         };
         last_id = new_last;
         stats.filled += filled;
         stats.unreadable += unreadable;
         stats.absent += absent;
+        stats.renamed += renamed;
         stats.batches += 1;
         // the disk belongs to the music half of the time
         if rest {
@@ -87,12 +91,12 @@ fn backfill_with_retry(
     Ok(stats)
 }
 
-/// One batch after `last_id`. Returns (new last id, filled, unreadable, absent),
+/// One batch after `last_id`. Returns the new last id and [filled, unreadable, absent, renamed],
 /// or None when no rows remain.
 fn run_batch(
     conn: &Connection,
     last_id: i64,
-) -> rusqlite::Result<Option<(i64, usize, usize, usize)>> {
+) -> rusqlite::Result<Option<(i64, [usize; 4])>> {
     let rows: Vec<(i64, String, i64)> = conn
         .prepare(&format!(
             "SELECT id, file_path, metadata_version FROM songs WHERE {TO_READ} AND id > ?1 ORDER BY id LIMIT ?2"
@@ -103,7 +107,7 @@ fn run_batch(
         return Ok(None);
     };
 
-    let (mut filled, mut unreadable, mut absent) = (0, 0, 0);
+    let (mut filled, mut unreadable, mut absent, mut renamed) = (0, 0, 0, 0);
     // Read tags before opening the write transaction.
     let read: Vec<_> = rows
         .iter()
@@ -117,7 +121,7 @@ fn run_batch(
         })
         .collect();
 
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     {
         let words = [
             ("year", "?1"),
@@ -129,6 +133,13 @@ fn run_batch(
         let sets: String = words.iter().map(|(c, v)| format!("{c}={}, ", edits::kept(c, v))).collect();
         let mut upd = tx.prepare(&format!(
             "UPDATE songs SET {sets}user_edits={} WHERE id=?6 AND metadata_version=0",
+            edits::file_says(words)
+        ))?;
+        let words = [("artist", "?3"), ("artists", "?4"), ("featured_artists", "?5")];
+        let sets: String = words.iter().map(|(c, v)| format!("{c}={}, ", edits::kept(c, v))).collect();
+        let mut by = tx.prepare(&format!(
+            "UPDATE songs SET {sets}user_edits={} WHERE id=?1 AND metadata_version=?2 \
+             AND (artist, IFNULL(artists, '')) <> (?3, ?4)",
             edits::file_says(words)
         ))?;
         // a scan may have read the file since: what it wrote stands
@@ -149,16 +160,21 @@ fn run_batch(
             if *version == 0 {
                 upd.execute(rusqlite::params![f.year, f.genre, f.track_number, f.disc_number, f.album_artist, id])?;
             }
+            if let Some(who) = &f.artist {
+                let list = |names: &Vec<String>| serde_json::json!(names).to_string();
+                renamed += by.execute(rusqlite::params![id, version, who.shown, list(&who.each), who.guests.as_ref().map(list)])?;
+            }
             done.execute(rusqlite::params![id, version, f.isrc, f.mbid, ALL_READ])?;
         }
     }
     tx.commit()?;
-    Ok(Some((new_last, filled, unreadable, absent)))
+    Ok(Some((new_last, [filled, unreadable, absent, renamed])))
 }
 
 /// Run the backfill on a background thread with its own connection.
 /// Only SQLite's own locks are held, and only for the length of one batch.
-pub fn spawn_backfill(db_path: std::path::PathBuf) {
+/// `changed` is called if songs are named differently at the end.
+pub fn spawn_backfill(db_path: std::path::PathBuf, changed: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         let conn = match crate::db::open_and_migrate(&db_path) {
             Ok(c) => c,
@@ -187,6 +203,9 @@ pub fn spawn_backfill(db_path: std::path::PathBuf) {
                 );
                 if s.filled > 0 {
                     crate::db::waiting::settle_after_change(&conn);
+                }
+                if s.renamed > 0 {
+                    changed();
                 }
             }
             Err(e) => eprintln!("Tag backfill: stopped: {e}"),
@@ -293,6 +312,58 @@ mod tests {
         assert_eq!(backfill_tag_fields(&conn, None).unwrap(), BackfillStats::default(), "read once");
     }
 
+    /// A library of 2.3 had the first name only.
+    #[test]
+    fn songs_of_before_name_everybody_once_their_file_is_read() {
+        use lofty::config::WriteOptions;
+        use lofty::tag::{ItemKey, Tag, TagExt, TagType};
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("aurora.db");
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        let wav = crate::scanner::db::create_minimal_wav();
+        for (id, by, first, each, typed) in [
+            (1, Some("AC/DC"), "AC", r#"["AC","DC"]"#, None),
+            (2, Some("Simon & Garfunkel"), "Simon", r#"["Simon","Garfunkel"]"#, None),
+            (3, Some("Ava feat. Ben"), "Ava", r#"["Ava","Ben"]"#, None),
+            (4, Some("Ava/Ben"), "Mine", "", Some(r#"{"artist":"Ava"}"#)),
+            (5, None, "Ava", r#"["Ava"]"#, None),
+        ] {
+            let path = tmp.path().join(format!("{id}.wav"));
+            std::fs::write(&path, &wav).unwrap();
+            let mut tag = Tag::new(TagType::Id3v2);
+            tag.insert_text(ItemKey::TrackTitle, "t".into());
+            if let Some(by) = by {
+                tag.insert_text(ItemKey::TrackArtist, by.into());
+            }
+            tag.save_to_path(&path, WriteOptions::default()).unwrap();
+            conn.execute(
+                "INSERT INTO songs (id, title, artist, artists, user_edits, file_path, created_at, updated_at, metadata_version) \
+                 VALUES (?1, 't', ?2, NULLIF(?3, ''), ?4, ?5, '', '', 3)",
+                rusqlite::params![id, first, each, typed, path.to_str()],
+            )
+            .unwrap();
+        }
+        conn.execute_batch(
+            r#"UPDATE songs SET album_artist = CASE id WHEN 1 THEN 'AC/DC' WHEN 2 THEN 'Simon & Garfunkel' WHEN 3 THEN 'Ava/Ben' END;
+               UPDATE songs SET album_artist = 'Ava/Ben', user_edits = '{"artist":"Ava","album_artist":"Ava"}' WHERE id = 4;"#,
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 16).unwrap();
+        drop(conn);
+
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        let albums_by = "SELECT group_concat(album_artist, ' | ') FROM songs";
+        assert_eq!(conn.query_row(albums_by, [], |r| r.get::<_, String>(0)).unwrap(), "AC/DC | Simon & Garfunkel | Ava, Ben | Ava/Ben");
+        let named = || -> Vec<String> {
+            let mut stmt = conn.prepare("SELECT artist || IFNULL(json_extract(user_edits, '$.artist'), '') FROM songs ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(named(), ["AC, DC", "Simon, Garfunkel", "Ava, Ben", "MineAva", "Ava"]);
+        assert_eq!(backfill_tag_fields(&conn, None).unwrap().renamed, 4);
+        assert_eq!(named(), ["AC/DC", "Simon & Garfunkel", "Ava feat. Ben", "MineAva, Ben", "Ava"]);
+        assert_eq!(backfill_tag_fields(&conn, None).unwrap(), BackfillStats::default(), "read once");
+    }
+
     #[test]
     fn batches_commit_and_resume() {
         if !crate::scanner::tests::ffmpeg_available() {
@@ -344,7 +415,7 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         insert(&conn, file.to_str(), 0);
 
-        let locker = Connection::open(&db).unwrap();
+        let locker = crate::db::open_and_migrate(&db).unwrap();
         locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
         let t = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));

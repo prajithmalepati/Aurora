@@ -1,5 +1,5 @@
 /* Which of the chosen columns step back while the list is too narrow for all of them. */
-import type { ColumnId } from "./columns"
+import type { ColumnId } from "@/lib/columns"
 
 const STAYS: ColumnId[] = ["index", "title", "duration"]
 const FIRST_OUT: ColumnId[] = ["tags", "type", "album", "artist"]

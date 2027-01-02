@@ -1,6 +1,7 @@
 /* The seek bar's wave: three soft strands of light that leave the playhead and travel slowly back over the part you have
    heard. The song decides how high they swing: over the whole bar where it was loud and where it was quiet, and close to
-   the playhead what it is doing now. Everything is smoothed over seconds, so the wave stays round. */
+   the playhead what it is doing now. There each strand has a part of the music of its own: the bass, the voices and
+   what lies in the middle, and the treble. A beat lifts a strand as a whole, so the wave stays round. */
 import { calm, levelsAt, type Levels, type Levels4 } from "./levels"
 import { clamp, lerp, smooth } from "./math"
 
@@ -15,12 +16,47 @@ const STEP = 6
 const RN = 256
 const PER_SECOND = 20
 
-/** the strands: wavelength in px, share of the height, how fast it travels, where it starts */
+/** the strands, for the bass, the middle and the treble: wavelength in px, share of the height, how fast it travels,
+ *  where it starts */
 const STRANDS = [
-  [104, 1, 1, 0],
-  [138, 0.86, 0.72, 2.1],
-  [83, 0.62, 1.3, 4.4],
+  [138, 1, 0.8, 0],
+  [104, 0.86, 1, 2.1],
+  [74, 0.62, 1.35, 4.4],
 ] as const
+
+/** What one strand has heard. */
+class Ear {
+  /** what was heard lately, so many values a second */
+  private ring = new Float32Array(RN).fill(0.4)
+  private head = 0
+  private near = 0.4
+  private nearer = 0.4
+  /** how loud it has been for the last seconds: a beat is what stands out from that */
+  private usual = 0.4
+  /** 0..1: the beat, as it is dying away */
+  beat = 0
+
+  hear(level: number, dt: number): void {
+    const k = 1 - Math.exp(-dt / 0.13)
+    this.near += (level - this.near) * k
+    this.nearer += (this.near - this.nearer) * k
+    this.usual += (level - this.usual) * (1 - Math.exp(-dt / 1.6))
+    const out = clamp((1.7 * (level - this.usual)) / (this.usual + 0.15))
+    this.beat += (out - this.beat) * (1 - Math.exp(-dt / (out > this.beat ? 0.045 : 0.26)))
+  }
+
+  keep(): void {
+    this.head = (this.head + 1) % RN
+    this.ring[this.head] = this.nearer
+  }
+
+  /** what was heard d values ago */
+  past(d: number): number {
+    const i = d | 0
+    const a = this.ring[(this.head - i + RN * 2) % RN]
+    return a + (this.ring[(this.head - i - 1 + RN * 2) % RN] - a) * (d - i)
+  }
+}
 
 export interface WaveOptions {
   width: number
@@ -32,6 +68,8 @@ export interface WaveOptions {
   grab: number
   /** where the pointer is, in px, and how much it counts */
   pointer: [x: number, strength: number]
+  /** what is still to come is a groove in the glass, not a line on it */
+  groove?: boolean
   inks: (string | CanvasGradient)[]
 }
 
@@ -66,12 +104,10 @@ export function shapeOf(levels: Levels | null, duration: number, width: number):
 
 export class Wave {
   private shape: Float32Array = new Float32Array(2)
-  /** what was heard lately, twenty values a second */
-  private ring = new Float32Array(RN).fill(0.4)
-  private head = 0
+  /** what the shape goes over into, while more of the song comes */
+  private goal: Float32Array = this.shape
+  private ears = STRANDS.map(() => new Ear())
   private part = 0
-  private near = 0.4
-  private nearer = 0.4
   private heardAt = 0
   /** px travelled */
   private gone = 0
@@ -81,63 +117,71 @@ export class Wave {
     return this.gone
   }
 
-  /** The song or the width changed. */
-  fit(levels: Levels | null, duration: number, width: number): void {
-    this.shape = shapeOf(levels, duration, width)
+  /** The song or the width changed; `grown`: there is more of the same song. */
+  fit(levels: Levels | null, duration: number, width: number, grown = false): void {
+    this.goal = shapeOf(levels, duration, width)
+    if (!grown || this.goal.length !== this.shape.length) this.shape = this.goal
+  }
+
+  private grow(dt: number): void {
+    const { goal } = this
+    if (this.shape === goal) return
+    const k = 1 - Math.exp(-dt / 0.6)
+    const next = this.shape.map((v, i) => v + (goal[i] - v) * k)
+    this.shape = next.every((v, i) => Math.abs(goal[i] - v) < 0.002) ? goal : next
   }
 
   /** Listen. `now` is in ms, `on` while the song plays or the bar is held, `slow` halves the motion. */
   hear(now: number, levels: Levels4, on: boolean, slow: boolean): void {
     const dt = clamp((now - this.heardAt) / 1000, 0, 0.1)
     this.heardAt = now
+    this.grow(dt)
     if (!on) return
     this.gone += dt * SPEED * (slow ? 0.5 : 1)
-    const k = 1 - Math.exp(-dt / 0.13)
-    this.near += (levels[0] * 0.6 + levels[1] * 0.6 - this.near) * k
-    this.nearer += (this.near - this.nearer) * k
-    for (this.part += dt * PER_SECOND; this.part >= 1; this.part--) {
-      this.head = (this.head + 1) % RN
-      this.ring[this.head] = this.nearer
-    }
+    this.ears.forEach((ear, i) => ear.hear(levels[i], dt))
+    for (this.part += dt * PER_SECOND; this.part >= 1; this.part--) for (const ear of this.ears) ear.keep()
   }
 
-  /** What was heard when the wave now s px behind the playhead left it. */
-  private past(s: number): number {
-    const d = Math.min(RN - 3, this.part + (s / SPEED) * PER_SECOND)
-    const i = d | 0
-    const a = this.ring[(this.head - i + RN * 2) % RN]
-    return a + (this.ring[(this.head - i - 1 + RN * 2) % RN] - a) * (d - i)
-  }
-
-  /** How far the wave swings at x, with the playhead at x1. It comes to rest at both ends. */
-  swing(x: number, x1: number): number {
+  /** How far strand k swings at x, with the playhead at x1. It comes to rest at both ends. */
+  swing(x: number, x1: number, k = 0): number {
     const at = clamp(x / STEP, 0, this.shape.length - 1.001)
     const i = at | 0
     const whole = lerp(this.shape[i], this.shape[i + 1], at - i)
     const s = x1 - x
-    const now = clamp(this.past(s)) * Math.exp(-s / 340)
-    return (1.6 + 9.6 * whole + 11 * now) * smooth(0, 52, s) * smooth(-6, 70, x)
+    const ear = this.ears[k]
+    // what is heard now travels back with the wave
+    const now = clamp(ear.past(Math.min(RN - 3, this.part + (s / SPEED) * PER_SECOND))) * Math.exp(-s / 340)
+    return (2.6 + 8 * whole + 7 * now + 9 * ear.beat * Math.exp(-s / 190)) * smooth(0, 52, s) * smooth(-6, 70, x)
   }
 
   /** The height of strand k at x, against the line. */
-  private strand(k: number, x: number, x1: number, swing: number): number {
+  private strand(k: number, x: number, x1: number, alive: number): number {
     const [length, share, speed, start] = STRANDS[k]
+    const swing = this.swing(x, x1, k) * alive
     const turn = ((x - x1 + this.gone * speed) / length) * Math.PI * 2 + start
     return swing * share * (Math.sin(turn) * 0.88 + Math.sin(turn * 0.41 + start) * 0.22)
   }
 
-  draw(ctx: CanvasRenderingContext2D, { width: w, progress, flow, grab, pointer: [px, near], inks }: WaveOptions): void {
+  draw(ctx: CanvasRenderingContext2D, { width: w, progress, flow, grab, pointer: [px, near], groove, inks }: WaveOptions): void {
     const x1 = clamp(progress) * w
     ctx.clearRect(0, 0, w, HEIGHT)
     ctx.lineCap = ctx.lineJoin = "round"
     // what is still to come
     const rest = Math.min(x1, w - 2)
-    ctx.lineWidth = 3 + grab
-    ctx.strokeStyle = "rgb(255 255 255/.22)"
-    ctx.beginPath()
-    ctx.moveTo(rest, M)
-    ctx.lineTo(w - 2, M)
-    ctx.stroke()
+    const line = (wide: number, ink: string, at = M) => {
+      ctx.lineWidth = wide + grab
+      ctx.strokeStyle = ink
+      ctx.beginPath()
+      ctx.moveTo(rest, at)
+      ctx.lineTo(w - 4, at)
+      ctx.stroke()
+    }
+    if (groove) {
+      // light falls in from above: the far wall is lit, the near one dark
+      line(7, "rgb(255 255 255/.2)", M + 0.7)
+      line(7, "rgb(0 0 0/.34)", M - 0.3)
+      line(5.4, "rgb(255 255 255/.13)", M + 0.3)
+    } else line(3, "rgb(255 255 255/.22)")
     if (near > 0.01) this.gather(ctx, px, near)
 
     const n = Math.max(2, Math.ceil(x1 / STEP))
@@ -145,8 +189,8 @@ export class Wave {
     const alive = flow > 0.01
     const lines: number[][] = []
     if (alive) {
-      const swings = Array.from({ length: n + 1 }, (_, i) => this.swing(X(i), x1) * flow * (1 + 0.3 * grab))
-      for (let k = 0; k < 3; k++) lines.push(swings.map((a, i) => M - this.strand(k, X(i), x1, a)))
+      const much = flow * (1 + 0.3 * grab)
+      for (let k = 0; k < 3; k++) lines.push(Array.from({ length: n + 1 }, (_, i) => M - this.strand(k, X(i), x1, much)))
     }
     const trace = (Y: number[]) => {
       ctx.moveTo(2, Y[0])

@@ -7,7 +7,8 @@ use rusqlite::Connection;
 
 use super::path_finder::{PathFinder, file_name, wanted_name};
 use super::queries::ImportSong;
-use crate::scanner::parse_artists;
+use crate::album_name;
+use crate::scanner::artists;
 
 /// Seconds between two readings of the length of one recording.
 const SAME_S: f64 = 3.0;
@@ -24,12 +25,17 @@ pub(super) enum Found {
 
 struct Candidate {
     id: i64,
+    /// Without the film it is from.
     title: String,
     loose: String,
     artist: String,
-    album: String,
+    artists: Vec<String>,
+    /// Its album, and the film its title says it is from.
+    albums: Vec<String>,
+    film: Option<String>,
     duration: Option<f64>,
     has_file: bool,
+    live: bool,
     gone: bool,
 }
 
@@ -43,7 +49,7 @@ pub(super) struct Matcher {
 }
 
 /// Small letters, single spaces, one sort of apostrophe.
-fn strict(text: &str) -> String {
+pub(super) fn strict(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for word in text.split_whitespace() {
         if !out.is_empty() {
@@ -60,7 +66,7 @@ fn strict(text: &str) -> String {
     out
 }
 
-fn letters_only(text: &str) -> String {
+pub(super) fn letters_only(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut gap = false;
     for c in text.chars() {
@@ -84,9 +90,47 @@ fn is_addition(text: &str, in_brackets: bool) -> bool {
     matches!(first, "feat" | "ft" | "featuring") || (in_brackets && first == "with") || words.any(|w| w.starts_with("remaster"))
 }
 
-/// A strict title without what [`is_addition`] says, and without signs.
-fn loose(title: &str) -> String {
-    let mut rest = title;
+const QUOTES: [char; 7] = ['"', '“', '”', '„', '«', '»', '\''];
+
+/// A strict title without the film it says the song is from, and that film: `(from "x")`, `[from x]`, `- from "x"`.
+pub(super) fn without_film(title: &str) -> (String, Option<String>) {
+    let named = |text: &str| Some(letters_only(text)).filter(|film| !film.is_empty());
+    let bracket = ["(from ", "[from "].iter().filter_map(|mark| title.find(mark)).min().filter(|at| *at > 0);
+    if let Some(open) = bracket {
+        let close = if title[open..].starts_with('(') { ')' } else { ']' };
+        let inside = open + "(from ".len();
+        // a film may have brackets of its own: (from "x (telugu)")
+        let quoted = title[inside..].starts_with(QUOTES);
+        let end = title[inside..]
+            .char_indices()
+            .find(|(at, c)| *c == close && (!quoted || title[inside..inside + at].trim_end().ends_with(QUOTES)))
+            .map(|(at, _)| inside + at);
+        if let Some(end) = end
+            && let Some(film) = named(before_bracket(&title[inside..end]))
+        {
+            return (strict(&format!("{} {}", &title[..open], &title[end + 1..])), Some(film));
+        }
+    }
+    const DASH: &str = " - from ";
+    if let Some(at) = title.find(DASH)
+        && let Some(film) = title[at + DASH.len()..].strip_prefix(QUOTES)
+        && let Some((film, rest)) = film.split_once(QUOTES)
+        && let Some(film) = named(before_bracket(film))
+    {
+        return (strict(&format!("{} {rest}", &title[..at])), Some(film));
+    }
+    (title.to_string(), None)
+}
+
+pub(super) fn before_bracket(name: &str) -> &str {
+    let at = name.find(['(', '[']).filter(|at| *at > 0);
+    at.map_or(name, |at| &name[..at])
+}
+
+/// A strict title without what [`is_addition`] says and the film it is from, and without signs.
+pub(super) fn loose(title: &str) -> String {
+    let (title, _) = &without_film(title);
+    let mut rest = title.as_str();
     let mut kept = String::with_capacity(title.len());
     while let Some(open) = rest.find(['(', '[']) {
         let close = if rest[open..].starts_with('(') { ')' } else { ']' };
@@ -107,30 +151,54 @@ fn loose(title: &str) -> String {
     }
     let plain = letters_only(&kept);
     // a title of signs alone, or of nothing but the addition
-    if plain.is_empty() { title.to_string() } else { plain }
+    if plain.is_empty() { title.clone() } else { plain }
 }
 
-/// The first artist, as the scanner takes it; empty when there is none.
+/// The first artist; empty when there is none.
 fn artist_key(names: &str) -> String {
-    if names.trim().is_empty() {
-        return String::new();
-    }
-    let first = strict(&parse_artists(names).0);
+    let first = artists::cut(names).first().map(|name| strict(name)).unwrap_or_default();
     if first == "unknown artist" { String::new() } else { first }
 }
 
-/// "Harbor (Deluxe Edition)" is the album "Harbor".
+/// Every artist of a song, as [`artist_key`] writes the first one.
+pub(super) fn artist_keys(names: &str) -> Vec<String> {
+    artists::cut(names).iter().map(|name| strict(name)).filter(|name| !name.is_empty() && name != "unknown artist").collect()
+}
+
+/// "Harbor (Deluxe Edition)" and "Harbor - Original Motion Picture Soundtrack" are the album "Harbor".
 fn album_key(name: Option<&str>) -> String {
     let name = strict(name.unwrap_or_default());
-    let cut = name.find(['(', '[']).filter(|at| *at > 0).unwrap_or(name.len());
-    letters_only(&name[..cut])
+    let name = before_bracket(&name);
+    let said = [" original motion picture soundtrack", " original soundtrack"].iter().filter_map(|words| name.find(words)).min();
+    letters_only(&name[..said.filter(|at| *at > 0).unwrap_or(name.len())])
+}
+
+/// What a song's album is called, and the films its album's name and its strict title say it is from.
+pub(super) fn albums_of(title: &str, album: Option<&str>) -> Vec<String> {
+    let mut albums = vec![album_key(album), album_key(album.map(album_name::shown).as_deref())];
+    albums.extend(without_film(title).1);
+    albums.retain(|name| !name.is_empty());
+    albums.dedup();
+    albums
+}
+
+/// Whether the title or the album says that it was played before people: a recording of its own, though its title may be the same.
+pub(super) fn is_live(title: &str, album: Option<&str>) -> bool {
+    [title, &strict(album.unwrap_or_default())].iter().any(|text| {
+        let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        // "Live Through This" and "Live and Let Die" are names
+        words.contains(&"unplugged")
+            || (words.len() > 1 && words.last() == Some(&"live"))
+            || words.windows(2).any(|w| w[0] == "live" && matches!(w[1], "at" | "in" | "from" | "on" | "session" | "sessions" | "version"))
+            || ["(live", "[live"].iter().any(|mark| text.contains(mark))
+    })
 }
 
 fn known(duration: Option<f64>) -> Option<f64> {
     duration.filter(|d| *d > 0.0)
 }
 
-fn apart(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+pub(super) fn apart(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     known(a).zip(known(b)).map(|(a, b)| (a - b).abs())
 }
 
@@ -158,12 +226,16 @@ fn words_fit(line: &ImportSong, song: &Candidate) -> Option<bool> {
     Some((named || whole()) && within(line.duration, song.duration, SAME_S))
 }
 
+fn shared(a: &[String], b: &[String]) -> bool {
+    a.iter().any(|name| b.contains(name))
+}
+
 /// The best of songs that are all the same to the line: there, on its album, a file where it had one, the closest length.
 fn best<'a>(songs: &[&'a Candidate], line: &ImportSong) -> Option<&'a Candidate> {
-    let album = album_key(line.album.as_deref());
+    let albums = albums_of(&strict(&line.title), line.album.as_deref());
     let key = |c: &Candidate| {
         let ms = apart(line.duration, c.duration).map_or(0, |d| (d * 1000.0) as i64);
-        (c.gone, c.album != album, c.has_file != line.file_path.is_some(), ms, c.id)
+        (c.gone, !shared(&c.albums, &albums), c.has_file != line.file_path.is_some(), ms, c.id)
     };
     songs.iter().copied().min_by_key(|c| key(c))
 }
@@ -171,21 +243,30 @@ fn best<'a>(songs: &[&'a Candidate], line: &ImportSong) -> Option<&'a Candidate>
 impl Matcher {
     /// One walk through the library, which keeps only what could be meant.
     pub(super) fn new(conn: &Connection, lines: &[ImportSong]) -> Result<Self> {
+        Self::among(conn, lines, "")
+    }
+
+    /// Without the songs of add-ons.
+    pub(super) fn of_files(conn: &Connection, lines: &[ImportSong]) -> Result<Self> {
+        Self::among(conn, lines, "AND source NOT LIKE 'addon:%'")
+    }
+
+    fn among(conn: &Connection, lines: &[ImportSong], only: &str) -> Result<Self> {
         let codes: HashSet<&str> = lines.iter().flat_map(|l| [l.isrc.as_deref(), l.mbid.as_deref()]).flatten().collect();
         let titles: HashSet<String> = lines.iter().map(|l| loose(&strict(&l.title))).filter(|t| !t.is_empty()).collect();
         let names: HashSet<String> = lines.iter().filter_map(|l| wanted_name(l.file_path.as_deref()?)).collect();
 
         let mut found =
             Matcher { songs: HashMap::new(), by_code: HashMap::new(), by_loose: HashMap::new(), paths: PathFinder::default() };
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, title, artist, COALESCE(album_tag, album), duration, file_path, isrc, mbid, missing_since IS NOT NULL FROM songs \
-             WHERE source <> 'server:0' ORDER BY id",
-        )?;
+             WHERE source <> 'server:0' AND missing_since IS NOT 'heard' {only} ORDER BY id"
+        ))?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             let id: i64 = r.get(0)?;
-            let title = strict(&r.get::<_, Option<String>>(1)?.unwrap_or_default());
-            let loose = loose(&title);
+            let written = strict(&r.get::<_, Option<String>>(1)?.unwrap_or_default());
+            let loose = loose(&written);
             let path = r.get::<_, Option<String>>(5)?.filter(|p| !p.is_empty());
             let own_codes: [Option<String>; 2] = [r.get(6)?, r.get(7)?];
             let own_codes: Vec<String> = own_codes.into_iter().flatten().filter(|c| codes.contains(c.as_str())).collect();
@@ -203,12 +284,18 @@ impl Matcher {
             for code in own_codes {
                 found.by_code.entry(code).or_default().push(id);
             }
+            let album = r.get::<_, Option<String>>(3)?;
+            let names = r.get::<_, Option<String>>(2)?.unwrap_or_default();
+            let (title, film) = without_film(&written);
             let song = Candidate {
                 id,
+                live: is_live(&title, album.as_deref()),
                 title,
                 loose,
-                artist: artist_key(&r.get::<_, Option<String>>(2)?.unwrap_or_default()),
-                album: album_key(r.get::<_, Option<String>>(3)?.as_deref()),
+                artist: artist_key(&names),
+                artists: artist_keys(&names),
+                albums: albums_of(&written, album.as_deref()),
+                film,
                 duration: r.get(4)?,
                 has_file: path.is_some(),
                 gone: r.get(8)?,
@@ -276,31 +363,40 @@ impl Matcher {
     }
 
     fn by_words(&self, line: &ImportSong, refused: &[i64], taken: &HashSet<i64>) -> Found {
-        let title = strict(&line.title);
-        if title.is_empty() {
+        let written = strict(&line.title);
+        if written.is_empty() {
             return Found::Nothing;
         }
+        let (title, film) = without_film(&written);
         let artist = artist_key(&line.artist);
-        let album = album_key(line.album.as_deref());
+        let artists = artist_keys(&line.artist);
+        let albums = albums_of(&written, line.album.as_deref());
+        let on_album = |c: &Candidate| shared(&c.albums, &albums);
+        // of a film's song one list names the singer first, another the composer
+        let of_film = |c: &Candidate| on_album(c) && apart(c.duration, line.duration).is_some_and(|d| d <= SAME_S);
         let alike: Vec<&Candidate> = self
-            .those(self.by_loose.get(&loose(&title)), refused)
-            .filter(|c| artist.is_empty() || c.artist == artist)
+            .those(self.by_loose.get(&loose(&written)), refused)
+            .filter(|c| c.film.is_none() || film.is_none() || c.film == film)
+            .filter(|c| artist.is_empty() || c.artist == artist || of_film(c))
             .collect();
 
         let mut same: Vec<&Candidate> = alike
             .iter()
             .copied()
-            .filter(|c| c.title == title && c.artist == artist && within(c.duration, line.duration, SAME_S))
+            .filter(|c| c.title == title && within(c.duration, line.duration, SAME_S))
+            .filter(|c| c.artist == artist || shared(&c.artists, &artists))
             .collect();
-        if !album.is_empty() && same.iter().any(|c| c.album == album) {
-            same.retain(|c| c.album == album);
+        if same.iter().any(|c| on_album(c)) {
+            same.retain(|c| on_album(c));
         }
+        let live = is_live(&title, line.album.as_deref());
+        same.retain(|c| c.live == live || on_album(c));
         let measured = known(line.duration).is_some();
         // an album's "Intro" is not that of another album, unless the length or the album speaks for it
-        let clear = same.len() == 1 || (measured && same.windows(2).all(|w| w[0].album == w[1].album));
+        let clear = same.len() == 1 || (measured && same.windows(2).all(|w| w[0].albums == w[1].albums));
         if let Some(song) = best(&same, line).filter(|_| clear && (measured || !artist.is_empty())) {
             // the song stands in the list already, for its own line
-            let of_another = taken.contains(&song.id) && !album.is_empty() && !song.album.is_empty() && song.album != album;
+            let of_another = taken.contains(&song.id) && !albums.is_empty() && !song.albums.is_empty() && !on_album(song);
             if !of_another {
                 return Found::Certain(song.id);
             }
@@ -403,6 +499,48 @@ mod tests {
     }
 
     #[test]
+    fn a_concert_is_not_the_song_of_the_studio() {
+        let studio = (1, "Paper Boats", "Mira Vale", HARBOR, 215);
+        let concert = (2, "Paper Boats", "Mira Vale", "Live in Oslo", 216);
+        let conn = library(&[concert]);
+        for wanted in [
+            line("Paper Boats", "Mira Vale", None, Some(215.0)),
+            line("Paper Boats", "Mira Vale", Some(HARBOR), None),
+        ] {
+            assert_eq!(found(&conn, &wanted), Found::Unsure(2), "{wanted:?}");
+        }
+        assert_eq!(found(&conn, &line("Paper Boats", "Mira Vale", Some("Live in Oslo"), None)), Found::Certain(2));
+        assert_eq!(found(&conn, &line("Paper Boats", "Mira Vale", Some("Unplugged"), Some(215.0))), Found::Certain(2));
+        assert_eq!(found(&library(&[studio]), &line("Paper Boats", "Mira Vale", Some("Unplugged"), None)), Found::Unsure(1));
+        assert_eq!(found(&library(&[studio]), &line("Paper Boats - Live", "Mira Vale", None, None)), Found::Nothing);
+        assert_eq!(found(&library(&[studio, concert]), &line("Paper Boats", "Mira Vale", None, Some(215.0))), Found::Certain(1));
+        for name in ["Live Through This", "Live and Let Die", "Live", "Alive", "The Lives of Others"] {
+            assert!(!is_live("x", Some(name)), "{name}");
+        }
+        for name in ["Harbor (Live)", "Harbor [Live 2011]", "Harbor - Live", "MTV Unplugged", "Tides Live at the Pier"] {
+            assert!(is_live("x", Some(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn one_title_by_two_artists_and_words_in_other_scripts() {
+        let conn = library(&[
+            (1, "夜の港", "ミラ・ヴェイル", "港", 200),
+            (2, "Ночной порт", "Мира", "Порт", 201),
+            (3, "夜の港", "灯台", "灯", 200),
+            (4, "Été (feat. Ondine)", "Mira Vale", HARBOR, 180),
+        ]);
+        assert_eq!(found(&conn, &line("夜の港", "ミラ・ヴェイル", None, Some(200.0))), Found::Certain(1));
+        assert_eq!(found(&conn, &line("夜の港", "灯台", None, None)), Found::Certain(3));
+        assert_eq!(found(&conn, &line("夜の港", "だれか", None, Some(200.0))), Found::Nothing);
+        assert_eq!(found(&conn, &line("夜の港 - Live", "灯台", None, None)), Found::Nothing);
+        assert_eq!(found(&conn, &line("НОЧНОЙ ПОРТ", "мира", None, Some(200.0))), Found::Certain(2));
+        assert_eq!(found(&conn, &line("été", "Mira Vale, Ondine", None, Some(180.0))), Found::Unsure(4));
+        // letters of another script are never guessed
+        assert_eq!(found(&conn, &line("Yoru no Minato", "Mira Vale", None, Some(200.0))), Found::Nothing);
+    }
+
+    #[test]
     fn of_two_alike_the_album_says_which_or_nobody_does() {
         let conn = library(&[(1, "Intro", "Mira Vale", HARBOR, 60), (2, "Intro", "Mira Vale", "Tides", 61)]);
         assert_eq!(found(&conn, &line("Intro", "Mira Vale", Some("Tides (Deluxe)"), None)), Found::Certain(2));
@@ -437,6 +575,42 @@ mod tests {
         let new_list = |l: ImportSong| Matcher::new(&conn, std::slice::from_ref(&l)).unwrap().find(&l, &[], &HashSet::new(), true);
         assert_eq!(new_list(at("7.flac", "")), Found::Certain(7));
         assert_eq!(new_list(at("7.flac", "Another Song")), Found::Unsure(7));
+    }
+
+    #[test]
+    fn the_film_a_song_is_from_is_not_part_of_its_title() {
+        for (title, plain, film) in [
+            (r#"Paper Boats (From "Harbor")"#, "paper boats", Some("harbor")),
+            (r#"Paper Boats - From "Harbor""#, "paper boats", Some("harbor")),
+            ("Paper Boats [From Harbor]", "paper boats", Some("harbor")),
+            ("Paper Boats (From “Harbor (Telugu)”)", "paper boats", Some("harbor")),
+            (r#"Paper Boats (From "Harbor") (Live)"#, "paper boats (live)", Some("harbor")),
+            ("Paper Boats - From Here", "paper boats - from here", None),
+            ("Far From Home", "far from home", None),
+            ("(From Afar)", "(from afar)", None),
+            ("Paper Boats (From", "paper boats (from", None),
+        ] {
+            assert_eq!(without_film(&strict(title)), (plain.to_string(), film.map(Into::into)), "{title}");
+        }
+        for album in ["Harbor (Original Motion Picture Soundtrack)", "Harbor - Original Soundtrack", "Harbor (Telugu)", "HARBOR"] {
+            assert_eq!(album_key(Some(album)), "harbor", "{album}");
+        }
+        let conn = library(&[(1, "Paper Boats", "Mira Vale", HARBOR, 215), (2, r#"Low Tide (From "Harbor")"#, "Mira Vale", "Best", 100)]);
+        assert_eq!(found(&conn, &line(r#"Paper Boats (From "Harbor")"#, "Mira Vale", Some("Best"), Some(215.0))), Found::Certain(1));
+        assert_eq!(found(&conn, &line("Low Tide", "Mira Vale", Some(HARBOR), Some(100.0))), Found::Certain(2));
+        assert_eq!(albums_of("low tide", Some(r#"Low Tide (From "Harbor") - Single"#)), ["low tide", "harbor"]);
+        assert_eq!(found(&conn, &line(r#"Low Tide (From "Tides")"#, "Mira Vale", None, Some(100.0))), Found::Nothing);
+    }
+
+    #[test]
+    fn a_song_of_a_film_is_found_whichever_of_its_people_stands_first() {
+        let conn = library(&[(1, "Paper Boats", "Oro Lind, Mira Vale", HARBOR, 215)]);
+        let by = |artist: &str, album: &str, seconds| found(&conn, &line("Paper Boats", artist, Some(album), seconds));
+        assert_eq!(by("Mira Vale, Oro Lind", HARBOR, Some(217.0)), Found::Certain(1));
+        assert_eq!(by("Fen Harker", HARBOR, Some(217.0)), Found::Unsure(1), "nobody they both name");
+        for (artist, album, seconds) in [("Mira Vale", "Best", Some(217.0)), ("Mira Vale", HARBOR, None), ("Mira Vale", HARBOR, Some(219.0))] {
+            assert_eq!(by(artist, album, seconds), Found::Nothing, "{artist}, {album}, {seconds:?}");
+        }
     }
 
     #[test]

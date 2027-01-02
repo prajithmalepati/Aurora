@@ -1,3 +1,4 @@
+<p align="center"><img src="frontend/src-tauri/icons/icon.png" width="96" height="96" alt=""></p>
 <h1 align="center">Aurora</h1>
 
 <p align="center">
@@ -9,6 +10,8 @@
   <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/windows-dark.png"><img src="docs/images/windows-light.png" height="46" alt="Download for Windows"></picture></a>
   &nbsp;
   <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/linux-dark.png"><img src="docs/images/linux-light.png" height="46" alt="Download for Linux"></picture></a>
+  &nbsp;
+  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/android-dark.png"><img src="docs/images/android-light.png" height="46" alt="Download for Android"></picture></a>
 </p>
 
 <p align="center">
@@ -40,27 +43,38 @@ Your library is a wall of covers. Finish the sentence, and the wall moves until 
 
 Rather type? There is a [query language](docs/guide.md#queries) behind it that also knows how often and how recently you played something.
 
+## On your phone too
+
+Aurora for Android has the same northern lights. Choose your music folder, connect your server, or type a song, which plays through yt-dlp.
+
+<p align="center"><img src="docs/images/phone.webp" width="900" alt="Aurora on a phone: the first start asks what you want to hear, a song plays under northern lights in the blue of its cover, and Mix shows a wall of covers."></p>
+
 ## Also in there
 
 <table>
 <tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, an equalizer (beta), sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
-<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export, playlists from CSV files. Aurora can watch a folder for new music</td></tr>
-<tr><td><b>Lyrics</b></td><td>They follow the song. Aurora can show how each line sounds, and what it says in English, translated on your computer</td></tr>
+<tr><td><b>Finding a song</b></td><td>Title, artist, your own tags or a line of its lyrics, in any order. A typo is no problem, nor is another spelling: <code>bahubali</code> finds Baahubali</td></tr>
+<tr><td><b>What goes together</b></td><td>Aurora suggests songs for a playlist and says why, plays songs like the one you hear, and goes on with fitting ones when the queue ends. It learns from your playlists and listening, on your computer</td></tr>
+<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Bring playlists over from Spotify, Deezer, Apple Music and YouTube by a link, or all your Spotify playlists at once from its data download. Aurora can watch a folder for new music</td></tr>
+<tr><td><b>Another device</b></td><td>Save playlists, tags, history and your own details as one file, and bring them into Aurora on another computer or phone. Songs are found by what they are, wherever they lie there. It is a backup, too</td></tr>
+<tr><td><b>Lyrics</b></td><td>They follow the song. Wrong ones are searched again or pasted, late ones set right with one press. Aurora can show how each line sounds, and what it says in English, translated on your computer</td></tr>
 <tr><td><b>Your server or cloud</b></td><td>Songs from Jellyfin, Navidrome and other music servers, or from cloud storage such as Nextcloud, stand beside your own. Keep a playlist on your computer to play it offline</td></tr>
-<tr><td><b>Looking back</b></td><td>Play counts and history, ListenBrainz</td></tr>
-<tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
-<tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora comes with none and hosts none</td></tr>
+<tr><td><b>Looking back</b></td><td>Your year, a month or all time: how long you listened, when, and to what most, with a picture to share. Made on your computer, sent nowhere. Also play counts, history and ListenBrainz</td></tr>
+<tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora shows the sound of a file and tells you when a FLAC was probably an MP3 before. It only reads your music files and never changes them</td></tr>
+<tr><td><b>YouTube</b></td><td>Type a song and it plays, and similar ones follow, through <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>, a program of its own that does not come with Aurora. On Android you choose its file. Off until you use it</td></tr>
+<tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora hosts none</td></tr>
 </table>
 
 ## Install
 
-Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), open Aurora and choose your music folder. That is the whole setup.
+Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), open it and choose your music folder, or type a song you want to hear. Songs you do not have play from YouTube, once [yt-dlp](https://github.com/yt-dlp/yt-dlp) is installed: on Windows one press does that, elsewhere Aurora shows you how.
 
 | System | File | Good to know |
 |---|---|---|
 | Windows | `Aurora_…_x64-setup.exe` | Windows warns about an unknown publisher, because the installer has no paid certificate. Choose **More info**, then **Run anyway**. |
 | Debian, Ubuntu | `Aurora_…_amd64.deb` | `sudo apt install ./Aurora_…_amd64.deb` |
 | Other Linux | `Aurora_…_amd64.AppImage` | Make it executable and start it. |
+| Android 8 or newer | `Aurora_…_arm64.apk` | Open it on the phone. Android asks once whether your browser may install apps. Aurora tells you when there is a newer one. |
 
 ## What goes online
 
@@ -73,6 +87,8 @@ Playing music from your computer never needs a connection. This is everything th
 | Lyrics in English | Once for each language, after you press Download | A request to GitHub for its files. The lyrics stay on your computer |
 | ListenBrainz | Only after you connect it | The songs you listened to, and when, to ListenBrainz or your own server |
 | Last.fm | Only after you connect it, in builds made with Last.fm keys | Your user name and password to sign in, then what plays, the songs you listened to and when |
+| YouTube | Off until you switch it on or ask for a song at the first start, then only while you use its page, play its songs, want similar ones or let Aurora find those of a playlist | What you search for and the songs you play, to YouTube, through your own yt-dlp. No name and no account |
+| Installing yt-dlp | Once, after you press **Install yt-dlp** on Windows | Windows' installer winget gets it and Deno, which it needs, from their makers. Aurora itself sends nothing |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
 | Your music server | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its songs, covers and lyrics, to that server |
 | Your cloud storage | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its files, to that storage |

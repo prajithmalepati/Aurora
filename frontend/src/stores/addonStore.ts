@@ -2,11 +2,12 @@ import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { Addon, AddonSearchTrack, AddonSearchResponse, ApiResponse } from "@/types"
 import { toast } from "@/lib/toast"
+import { refresh } from "@/stores/refresh"
 import { useSongStore } from "@/stores/songStore"
 
 // ── Online search result, keyed per addon ───────────────────────────────
 
-export interface AddonSearchState {
+interface AddonSearchState {
   tracks: AddonSearchTrack[]
   loading: boolean
   error: string | null
@@ -28,7 +29,8 @@ export interface AddonKey {
 interface AddonState {
   // Installed addons
   addons: Addon[]
-  addonsLoading: boolean
+  /** The list has not been answered yet. */
+  reading: boolean
 
   // Online search: results keyed by addon_id
   searchResults: Record<string, AddonSearchState>
@@ -41,6 +43,12 @@ interface AddonState {
   addAddon: (baseUrl: string, options?: { atHome?: boolean; key?: AddonKey }) => Promise<HomeQuestion | null>
   /** `null` removes it; resolves to what went wrong */
   setKey: (addonId: string, key: AddonKey | null) => Promise<string | null>
+  /** The program a source needs, as a file; the first one also switches it on. Resolves to what went wrong. */
+  giveFile: (source: Addon, file: Blob) => Promise<string | null>
+  /** The system is at work on the program a source needs. */
+  installing: boolean
+  /** Has the system install that program. Resolves to what went wrong. */
+  install: (source: Addon) => Promise<string | null>
   toggleAddon: (addonId: string, enabled: boolean) => Promise<void>
   removeAddon: (addonId: string) => Promise<void>
 
@@ -60,20 +68,22 @@ let run = 0
 
 export const useAddonStore = create<AddonState>((set, get) => ({
   addons: [],
-  addonsLoading: false,
+  reading: true,
+  installing: false,
   searchResults: {},
 
   // ── Fetch installed addons ──────────────────────────────────────────
 
   fetchAddons: async () => {
-    set({ addonsLoading: true })
+    set({ reading: true })
     try {
       const res = await api.get<ApiResponse<Addon[]>>("/addons")
-      set({ addons: res.data, addonsLoading: false })
+      set({ addons: res.data })
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to load addons"
-      set({ addonsLoading: false })
       toast.error(msg)
+    } finally {
+      set({ reading: false })
     }
   },
 
@@ -105,6 +115,30 @@ export const useAddonStore = create<AddonState>((set, get) => ({
     }
   },
 
+  giveFile: async ({ id, file: before }, file) => {
+    try {
+      const { data } = await api.putFile<ApiResponse<{ version: string | null }>>(`/addons/${encodeURIComponent(id)}/file`, file)
+      set((s) => ({ addons: s.addons.map((a) => (a.id === id ? { ...a, ready: true, file: data } : a)) }))
+      if (!before?.version) await get().toggleAddon(id, true)
+      return null
+    } catch (e: unknown) {
+      return e instanceof Error ? e.message : "The file could not be read"
+    }
+  },
+
+  install: async ({ id }) => {
+    set({ installing: true })
+    try {
+      const { data } = await api.post<ApiResponse<{ deno: boolean | null }>>(`/addons/${encodeURIComponent(id)}/install`, {})
+      set((s) => ({ addons: s.addons.map((a) => (a.id === id ? { ...a, ready: true, deno: data.deno } : a)) }))
+      return null
+    } catch (e: unknown) {
+      return e instanceof Error ? e.message : "It could not be installed"
+    } finally {
+      set({ installing: false })
+    }
+  },
+
   // ── Toggle addon enabled ────────────────────────────────────────────
 
   toggleAddon: async (addonId: string, enabled: boolean) => {
@@ -115,6 +149,8 @@ export const useAddonStore = create<AddonState>((set, get) => ({
           a.id === addonId ? { ...a, enabled } : a
         ),
       }))
+      // what playlists wait for becomes songs that play from there
+      if (enabled && get().addons.some((a) => a.id === addonId && a.built_in)) void refresh()
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to toggle addon"
       toast.error(msg)

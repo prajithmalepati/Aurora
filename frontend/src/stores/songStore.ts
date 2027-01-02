@@ -1,13 +1,12 @@
 import { errorMessage } from "@/lib/errorMessage"
 import { create } from "zustand"
 import { api } from "@/lib/api"
-import type { Song, ApiResponse, Tag } from "@/types"
-import { useTagStore } from "@/stores/tagStore"
+import type { Song, ApiResponse } from "@/types"
 import { useFilterStore } from "@/stores/filterStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { toast } from "@/lib/toast"
 
-type View =
+export type View =
   | { kind: "all-songs" }
   | { kind: "recently-added" }
   | { kind: "history" }
@@ -15,10 +14,12 @@ type View =
   | { kind: "playlist"; playlistId: number }
   | { kind: "smart-playlist"; playlistId: number }
   | { kind: "albums" }
+  | { kind: "youtube"; /** the song that is to play as one found there, and the page it was on */ chooseFor?: { song: Song; from: View } }
   | { kind: "folders" }
   | { kind: "settings" }
 
-type SortField = "title" | "artist" | "album" | "duration" | "created_at" | "file_format"
+/** "match" is the best first, and there only in a search */
+type SortField = "title" | "artist" | "album" | "duration" | "created_at" | "file_format" | "match"
 
 const PAGE_SIZE = 100
 
@@ -36,6 +37,8 @@ interface SongState {
   offset: number
   // Search term of the last fetchSongs call — fetchMore must page within it
   lastSearch: string | undefined
+  /** Nothing is written as it was searched for; the songs are close to it. */
+  near: boolean
   // Source filter of the last fetchSongs call — fetchMore must page within it
   lastSourceFilter: string | undefined
   // Incremented when user clicks the already-active sidebar item (scroll-to-top signal)
@@ -65,8 +68,9 @@ interface SongState {
   deleteSong: (id: number, options?: { quiet?: boolean }) => Promise<void>
   assignTags: (songId: number, tagNames: string[], options?: { skipRefetch?: boolean }) => Promise<void>
   removeTag: (songId: number, tagId: number) => Promise<void>
-  removeTagByName: (songId: number, tagName: string) => Promise<void>
   setView: (view: View) => void
+  /** From Settings, to the page it was opened on. */
+  leaveSettings: () => void
   setSourceFilter: (filter: string | null) => void
 }
 
@@ -74,6 +78,12 @@ let fetchId = 0
 
 /** how All Songs was sorted and filtered when Recently Added was opened */
 let allSongs: Pick<SongState, "sortField" | "sortOrder" | "sourceFilter"> | null = null
+
+/** how All Songs was sorted before something was searched for */
+let unsearched: NonNullable<SongState["asked"]> = { field: "title", order: "asc" }
+
+/** the page Settings was opened on */
+let beforeSettings: View = { kind: "all-songs" }
 
 /** a reading for new songs that a load stood in the way of: how long a list it wanted */
 let again: number | null = null
@@ -100,6 +110,7 @@ export const useSongStore = create<SongState>((set, get) => ({
   hasMore: false,
   offset: 0,
   lastSearch: undefined,
+  near: false,
   lastSourceFilter: undefined,
   scrollToTop: 0,
   scrollPositions: {},
@@ -107,7 +118,16 @@ export const useSongStore = create<SongState>((set, get) => ({
 
   fetchSongs: async (search, inPlace = false) => {
     const myId = ++fetchId
-    const { sourceFilter, songs: shown, asked } = get()
+    const { sourceFilter, songs: shown, lastSearch } = get()
+    const sorted = get().asked ?? { field: get().sortField, order: get().sortOrder }
+    // a search begins with the best first, and leaves the list sorted as it was
+    if (search && !lastSearch) {
+      unsearched = sorted
+      set({ asked: { field: "match", order: "asc" } })
+    } else if (!search && sorted.field === "match") {
+      set({ asked: unsearched })
+    }
+    const { asked } = get()
     set({ loading: true, error: null, offset: 0, lastSearch: search, lastSourceFilter: sourceFilter ?? undefined })
     const sortField = asked?.field ?? get().sortField
     const sortOrder = asked?.order ?? get().sortOrder
@@ -132,11 +152,12 @@ export const useSongStore = create<SongState>((set, get) => ({
         sortField,
         sortOrder,
         asked: null,
+        near: res.meta?.near === true,
       })
     } catch (e: unknown) {
       if (myId !== fetchId) return
       // a new order or the same list again: what is shown is still true, and stays
-      if ((asked || inPlace) && shown.length > 0) {
+      if ((asked || inPlace) && search === lastSearch && shown.length > 0) {
         set({ loading: false, asked: null })
         toast.error(errorMessage(e))
         return
@@ -170,7 +191,7 @@ export const useSongStore = create<SongState>((set, get) => ({
       const res = await api.get<ApiResponse<Song[]>>(`/songs?${params.toString()}`)
       if (myId !== fetchId) return
       const total = res.meta?.total ?? res.data.length
-      set({ songs: res.data, totalCount: total, hasMore: res.data.length < total, offset: 0, error: null })
+      set({ songs: res.data, totalCount: total, hasMore: res.data.length < total, offset: 0, error: null, near: res.meta?.near === true })
     } catch {
       // the list stays as it is; the next round asks again
     } finally {
@@ -275,35 +296,6 @@ export const useSongStore = create<SongState>((set, get) => ({
     }
   },
 
-  removeTagByName: async (songId, tagName) => {
-    const state = get()
-    const song = state.songs.find((s) => s.id === songId)
-    if (!song) {
-      throw new Error("Song not found")
-    }
-    const tag = song.tags.find((t) => t === tagName)
-    if (!tag) {
-      throw new Error("Tag not found on song")
-    }
-    const tagStore = useTagStore.getState()
-    await tagStore.fetchTags()
-    const tagStoreTags: Tag[] = tagStore.tags
-    const matchingTag = tagStoreTags.find((t) => t.name === tagName)
-    if (!matchingTag) {
-      throw new Error("Tag not found")
-    }
-    try {
-      await api.delete(`/songs/${songId}/tags/${matchingTag.id}`)
-      await get().refetchSongs()
-      const filterState = useFilterStore.getState()
-      if (filterState.query.trim()) await filterState.executeFilter()
-      toast.success("Tag removed")
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to remove tag")
-      throw e
-    }
-  },
-
   setView: (view) => {
     const current = get().view
     // Same-view re-click: signal scroll-to-top instead of re-setting view
@@ -314,15 +306,18 @@ export const useSongStore = create<SongState>((set, get) => ({
       set((s) => ({ scrollToTop: s.scrollToTop + 1 }))
       return
     }
+    if (view.kind === "settings") beforeSettings = current
     set({ view })
     const readAnew = (how: Partial<SongState>) => {
       set({ ...how, asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
-      get().fetchSongs()
+      void get().fetchSongs()
     }
     // Recently Added is the whole list, newest first: the search box and the sources are on All Songs only
     if (view.kind === "recently-added") {
       const { sortField, sortOrder, asked, sourceFilter, lastSearch } = get()
-      allSongs ??= { sortField: asked?.field ?? sortField, sortOrder: asked?.order ?? sortOrder, sourceFilter }
+      const sorted = asked ?? { field: sortField, order: sortOrder }
+      const { field, order } = sorted.field === "match" ? unsearched : sorted
+      allSongs ??= { sortField: field, sortOrder: order, sourceFilter }
       if (sortField !== "created_at" || sortOrder !== "desc" || asked || sourceFilter || lastSearch) {
         readAnew({ sortField: "created_at", sortOrder: "desc", sourceFilter: null })
       }
@@ -336,8 +331,10 @@ export const useSongStore = create<SongState>((set, get) => ({
     }
   },
 
+  leaveSettings: () => get().setView(beforeSettings),
+
   setSourceFilter: (filter) => {
     set({ sourceFilter: filter })
-    get().fetchSongs(get().lastSearch)
+    void get().fetchSongs(get().lastSearch)
   },
 }))

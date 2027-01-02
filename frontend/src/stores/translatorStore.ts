@@ -29,6 +29,8 @@ export const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e
 
 /** How often a download is looked at. */
 export const LOOK_MS = 700
+/** Where Aurora's server did not say what it can translate, it is asked again after this. */
+export const AGAIN_MS = 5000
 
 interface TranslatorState {
   languages: TranslatorLanguage[]
@@ -68,7 +70,10 @@ export const useTranslatorStore = create<TranslatorState>((set, get) => {
     languages: [],
     known: false,
     asking: null,
-    load: () => take(() => api.get<Answer>("/translator")).catch(() => set({ known: true })),
+    load: () => take(() => api.get<Answer>("/translator")).catch(() => {
+      set({ known: true })
+      if (!get().languages.length) look = setTimeout(() => void get().load(), AGAIN_MS)
+    }),
     ask: (asking) => set({ asking }),
     download: async (id) => {
       const say = (now: Partial<TranslatorLanguage>) =>

@@ -3,6 +3,7 @@ import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { Playlist, PlaylistDetail, ApiResponse, RemovedWaiting } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useSongStore } from "@/stores/songStore"
 import { toast } from "@/lib/toast"
 import { putBack } from "@/lib/putBack"
 import { foundTheirPlace, isWaiting, lineId, linesOf, orderOf, type Line } from "@/lib/waiting"
@@ -20,7 +21,8 @@ interface PlaylistState {
     name: string
     color?: string
     emoji?: string
-  }) => Promise<number>
+    /** `quiet`: whoever asked says what became of it */
+  }, how?: { quiet?: boolean }) => Promise<number>
   updatePlaylist: (id: number, data: {
     name?: string
     color?: string
@@ -30,6 +32,8 @@ interface PlaylistState {
     crossfade_curve?: Playlist["crossfade_curve"]
   }) => Promise<void>
   deletePlaylist: (id: number) => Promise<void>
+  /** Takes playlists away that were just brought in, by their stamps. Returns the names of those changed since, which stay. */
+  takeBack: (lists: { id: number; stamp: string }[]) => Promise<string[]>
   addSongToPlaylist: (playlistId: number, songId: number) => Promise<void>
   /** With Undo, which puts them back where they were. */
   removeSongsFromPlaylist: (playlistId: number, songIds: number[]) => Promise<void>
@@ -40,7 +44,6 @@ interface PlaylistState {
   /** With Undo, which puts the row back where it was. */
   removeWaiting: (playlistId: number, row: number) => Promise<void>
   updateSongTiming: (playlistId: number, songId: number, startMs: number, endMs: number) => void
-  clearActivePlaylist: () => void
 }
 
 /** The songs `ids` of a playlist back into it: at their places of `was`, with their trim. */
@@ -91,6 +94,9 @@ function showIfOpen(playlist: PlaylistDetail) {
   if (usePlaylistStore.getState().activePlaylist?.id === playlist.id) usePlaylistStore.setState({ activePlaylist: playlist })
 }
 
+/** After playlists went: songs that only came with them are gone too. */
+const listsAgain = () => Promise.all([usePlaylistStore.getState().fetchPlaylists(), useSongStore.getState().takeInNewSongs()])
+
 /** A change to a waiting row, answered with the whole playlist. Null when it did not work, which is said. */
 async function changeWaiting(change: () => Promise<ApiResponse<PlaylistDetail>>): Promise<ApiResponse<PlaylistDetail> | null> {
   let done: ApiResponse<PlaylistDetail> | null = null
@@ -113,6 +119,13 @@ function waitingBack(playlistId: number, row: RemovedWaiting): () => Promise<voi
     asked = true
     await changeWaiting(() => api.post(`/playlists/${playlistId}/waiting`, row))
   }
+}
+
+/** Nothing shows or plays from these playlists any more. */
+function forget(ids: number[]) {
+  const has = (id: number | null | undefined) => id != null && ids.includes(id)
+  if (has(usePlaylistStore.getState().activePlaylist?.id)) usePlaylistStore.setState({ activePlaylist: null })
+  if (has(usePlayerStore.getState().queuePlaylistId)) usePlayerStore.setState({ queuePlaylistId: null })
 }
 
 export const usePlaylistStore = create<PlaylistState>((set, get) => ({
@@ -155,11 +168,11 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     }
   },
 
-  createPlaylist: async (data) => {
+  createPlaylist: async (data, { quiet = false } = {}) => {
     try {
       const res = await api.post<{ data: { id: number; name: string }; message: string }>("/playlists", data)
       await get().fetchPlaylists()
-      toast.success("Playlist created")
+      if (!quiet) toast.success("Playlist created")
       return res.data.id
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to create playlist"
@@ -185,18 +198,18 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     }
   },
 
+  takeBack: async (lists) => {
+    const { removed, kept } = (await api.post<ApiResponse<{ removed: number[]; kept: string[] }>>("/playlists/import/undo", { lists })).data
+    forget(removed)
+    await listsAgain()
+    return kept
+  },
+
   deletePlaylist: async (id) => {
     try {
       await api.delete(`/playlists/${id}`)
-      // Clear active if we deleted the one being viewed
-      if (get().activePlaylist?.id === id) {
-        set({ activePlaylist: null })
-      }
-      const playerState = usePlayerStore.getState()
-      if (playerState.queuePlaylistId === id) {
-        usePlayerStore.setState({ queuePlaylistId: null })
-      }
-      await get().fetchPlaylists()
+      forget([id])
+      await listsAgain()
       toast.success("Playlist deleted")
     } catch (e: unknown) {
       set({ error: errorMessage(e) })
@@ -276,6 +289,4 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
       },
     })
   },
-
-  clearActivePlaylist: () => set({ activePlaylist: null }),
 }))

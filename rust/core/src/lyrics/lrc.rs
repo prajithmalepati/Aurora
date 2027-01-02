@@ -20,22 +20,22 @@ pub struct ParsedLrc {
 
 fn stamp_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]").unwrap())
+    RE.get_or_init(|| Regex::new(r"\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]").expect("a fixed pattern"))
 }
 
 fn offset_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$").unwrap())
+    RE.get_or_init(|| Regex::new(r"(?i)^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$").expect("a fixed pattern"))
 }
 
 fn meta_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\s*\[[A-Za-z#]+:[^\]]*\]\s*$").unwrap())
+    RE.get_or_init(|| Regex::new(r"^\s*\[[A-Za-z#]+:[^\]]*\]\s*$").expect("a fixed pattern"))
 }
 
 fn word_tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"<\d+:\d{1,2}(?:[.:]\d{1,3})?>").unwrap())
+    RE.get_or_init(|| Regex::new(r"<\d+:\d{1,2}(?:[.:]\d{1,3})?>").expect("a fixed pattern"))
 }
 
 fn fraction_ms(frac: &str) -> i64 {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { toast } from "@/lib/toast"
 import { useLyricsAddressStore, useLyricsHost } from "@/stores/lyricsAddressStore"
+import { device } from "@/lib/android"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useTranslatorStore } from "@/stores/translatorStore"
 import { Action, Switch } from "../controls"
@@ -46,7 +47,7 @@ export function useLyrics(): Setting[] {
     },
     {
       id: "lyrics-pronunciation", group: "connections", section: "Lyrics", name: "Show pronunciation",
-      line: "Under each line, how it sounds in Latin letters. Made on this computer; not a translation.",
+      line: `Under each line, how it sounds in Latin letters. Made on this ${device}; not a translation.`,
       words: "lyrics words romaji pinyin romanization transliteration latin japanese chinese korean hindi telugu tamil russian",
       control: <Switch label="Show pronunciation" on={sound} onChange={setSound} />,
       press: () => setSound(!sound),
@@ -54,7 +55,7 @@ export function useLyrics(): Setting[] {
     },
     {
       id: "lyrics-translation", group: "connections", section: "Lyrics", name: "Show translation",
-      line: "Under each line, what it says in English, for songs in Japanese, Korean, Chinese, Russian, Spanish, Telugu, Hindi and Tamil. Made on this computer; it can be wrong.",
+      line: `Under each line, what it says in English, for songs in Japanese, Korean, Chinese, Russian, Spanish, Telugu, Hindi and Tamil. Made on this ${device}; it can be wrong.`,
       words: "lyrics words translate english japanese korean chinese russian spanish telugu hindi tamil language",
       control: <Switch label="Show translation" on={english} onChange={setEnglish} />,
       press: () => setEnglish(!english),

@@ -46,6 +46,20 @@ describe("restoreQueueFromServer", () => {
     post.mockReset()
   })
 
+  it("keeps nothing of songs that are not in the library, and brings back the others", async () => {
+    const { guestOf } = await import("@/lib/guestSongs")
+    const guest = guestOf("aurora.shelf", { id: "aB1", title: "First", artist: "A Maker", duration: 190 })
+    serverKnows(() => true)
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    usePlayerStore.getState().playSong(guest, [guest, makeSong(7) as never])
+    expect(JSON.stringify(store)).not.toMatch(/First|A Maker|aB1/)
+    usePlayerStore.setState({ currentSong: null, queue: [] })
+    await usePlayerStore.getState().restoreQueueFromServer()
+    expect(post.mock.calls[0][1]).toEqual({ ids: [7] })
+    expect(usePlayerStore.getState().queue.map((s) => s.id)).toEqual([7])
+    expect(usePlayerStore.getState().currentSong?.id).toBe(7)
+  })
+
   it("restores a 250-song queue fully with index and seek", async () => {
     save(range(250), { currentSongId: 181, currentIndex: 180, seek: 42 })
     serverKnows(() => true)

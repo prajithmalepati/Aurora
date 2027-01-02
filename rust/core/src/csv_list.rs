@@ -1,5 +1,6 @@
 //! Playlists as tables (CSV), known by the names of their columns and not by who wrote them.
 
+use crate::db::queries::Facts;
 use crate::m3u::{MAX_LINES, text};
 use crate::recording;
 
@@ -12,6 +13,7 @@ pub struct Entry {
     pub duration: Option<f64>,
     pub isrc: Option<String>,
     pub mbid: Option<String>,
+    pub facts: Facts,
 }
 
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -36,6 +38,10 @@ const ISRC: &[&str] = &["isrc", "trackisrc", "isrccode"];
 const MBID: &[&str] = &[
     "musicbrainzid", "musicbrainzrecordingid", "musicbrainztrackid", "recordingmbid", "mbid", "recordingid",
 ];
+const ALBUM_ARTIST: &[&str] = &["albumartistnames", "albumartistname", "albumartist", "albumartists"];
+const RELEASED: &[&str] = &["albumreleasedate", "releasedate", "releaseyear", "year", "date"];
+const DISC: &[&str] = &["discnumber", "disc"];
+const TRACK: &[&str] = &["tracknumber", "albumtracknumber"];
 
 struct Columns {
     title: usize,
@@ -44,6 +50,10 @@ struct Columns {
     length: Option<usize>,
     isrc: Option<usize>,
     mbid: Option<usize>,
+    album_artist: Option<usize>,
+    released: Option<usize>,
+    disc: Option<usize>,
+    track: Option<usize>,
     in_ms: bool,
 }
 
@@ -60,6 +70,10 @@ impl Columns {
             length,
             isrc: at(ISRC),
             mbid: at(MBID),
+            album_artist: at(ALBUM_ARTIST),
+            released: at(RELEASED),
+            disc: at(DISC),
+            track: at(TRACK),
             in_ms: length.is_some_and(|i| names[i].ends_with("ms")),
         })
     }
@@ -125,7 +139,7 @@ fn separator(text: &str) -> Option<char> {
 }
 
 /// `3:45`, `1:02:03`, or a number.
-fn length(value: &str) -> Option<f64> {
+pub fn length(value: &str) -> Option<f64> {
     let value = value.trim().replace(',', ".");
     let seconds = value.split(':').try_fold(0.0, |sum, part| Some(sum * 60.0 + part.trim().parse::<f64>().ok()?))?;
     (seconds.is_finite() && seconds > 0.0).then_some(seconds)
@@ -135,6 +149,11 @@ fn length(value: &str) -> Option<f64> {
 fn looks_like_ms(values: &[&str]) -> bool {
     let numbers: Vec<f64> = values.iter().filter(|v| !v.contains(':')).filter_map(|v| length(v)).collect();
     numbers.iter().filter(|n| **n >= 10_000.0).count() * 2 > numbers.len()
+}
+
+/// The year of "2011-03-04", "2011", or "04.03.2011".
+fn year(date: &str) -> Option<i64> {
+    date.split(|c: char| !c.is_ascii_digit()).filter(|part| part.len() == 4).find_map(|part| part.parse().ok()).filter(|y| *y > 1000)
 }
 
 pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
@@ -154,6 +173,8 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
     let cell = |row: &[String], at: Option<usize>| -> String {
         restored(at.and_then(|i| row.get(i)).map(|v| v.trim()).unwrap_or_default())
     };
+    // some lists write the comma between two artists as "\,"
+    let artists = |row: &[String], at: Option<usize>| cell(row, at).replace("\\,", ",");
     let lengths: Vec<&str> = rows.iter().filter_map(|r| r.get(columns.length?)).map(|v| v.trim()).collect();
     let in_ms = columns.in_ms || looks_like_ms(&lengths);
 
@@ -164,11 +185,17 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
         let duration = length(&shown).map(|n| if in_ms && !shown.contains(':') { n / 1000.0 } else { n });
         Some(Entry {
             title,
-            artist: cell(row, columns.artist),
+            artist: artists(row, columns.artist),
             album: Some(cell(row, columns.album)).filter(|a| !a.is_empty()),
             duration,
             isrc,
             mbid: recording::mbid(&cell(row, columns.mbid)),
+            facts: Facts {
+                album_artist: Some(artists(row, columns.album_artist)).filter(|a| !a.is_empty()),
+                year: year(&cell(row, columns.released)),
+                disc: cell(row, columns.disc).parse().ok().filter(|n| *n > 0),
+                track: cell(row, columns.track).parse().ok().filter(|n| *n > 0),
+            },
         })
     });
     Ok(entries.collect())
@@ -241,22 +268,36 @@ mod tests {
             album: Some(album.to_string()).filter(|a| !a.is_empty()),
             duration,
             isrc: Some(isrc.to_string()).filter(|i| !i.is_empty()),
-            mbid: None,
+            ..Default::default()
         }
     }
 
     #[test]
     fn exportify() {
-        let file = "\u{FEFF}\"Track URI\",\"Track Name\",\"Artist URI(s)\",\"Artist Name(s)\",\"Album URI\",\"Album Name\",\"Album Artist Name(s)\",\"Track Number\",\"Track Duration (ms)\",\"ISRC\",\"Added At\"\n\
-            \"spotify:track:1\",\"Paper Boats - Remastered 2011\",\"x\",\"Mira Vale,The Lanterns\",\"y\",\"Harbor, Night\",\"Mira Vale\",\"3\",\"215906\",\"USABC1100001\",\"2024-01-01\"\n\
-            \"spotify:track:2\",\"Say \"\"Yes\"\"\",\"x\",\"Mira Vale\",\"y\",\"Harbor, Night\",\"Mira Vale\",\"4\",\"5000\",\"\",\"2024-01-01\"\n";
+        let file = "\u{FEFF}\"Track URI\",\"Track Name\",\"Artist URI(s)\",\"Artist Name(s)\",\"Album URI\",\"Album Name\",\"Album Artist Name(s)\",\"Album Release Date\",\"Disc Number\",\"Track Number\",\"Track Duration (ms)\",\"ISRC\",\"Added At\"\n\
+            \"spotify:track:1\",\"Paper Boats - Remastered 2011\",\"x\",\"Mira Vale,The Lanterns\",\"y\",\"Harbor, Night\",\"Mira Vale\",\"2011-03-04\",\"1\",\"3\",\"215906\",\"USABC1100001\",\"2024-01-01\"\n\
+            \"spotify:track:2\",\"Say \"\"Yes\"\"\",\"x\",\"Mira Vale\",\"y\",\"Harbor, Night\",\"\",\"0000\",\"0\",\"4\",\"5000\",\"\",\"2024-01-01\"\n";
+        let told = Facts { album_artist: Some("Mira Vale".into()), year: Some(2011), disc: Some(1), track: Some(3) };
         assert_eq!(
             read(file.as_bytes()).unwrap(),
             [
-                entry("Paper Boats - Remastered 2011", "Mira Vale,The Lanterns", "Harbor, Night", Some(215.906), "USABC1100001"),
-                entry("Say \"Yes\"", "Mira Vale", "Harbor, Night", Some(5.0), ""),
+                Entry { facts: told, ..entry("Paper Boats - Remastered 2011", "Mira Vale,The Lanterns", "Harbor, Night", Some(215.906), "USABC1100001") },
+                Entry { facts: Facts { track: Some(4), ..Facts::default() }, ..entry("Say \"Yes\"", "Mira Vale", "Harbor, Night", Some(5.0), "") },
             ]
         );
+    }
+
+    #[test]
+    fn a_date_says_its_year_however_it_is_written() {
+        for (date, said) in [("2011-03-04", Some(2011)), ("2011", Some(2011)), ("04.03.2011", Some(2011)), ("0000", None), ("11", None), ("", None)] {
+            assert_eq!(year(date), said, "{date}");
+        }
+    }
+
+    #[test]
+    fn a_comma_between_artists_may_have_a_mark_before_it() {
+        let file = "title,artist\nLow Tide,\"Mira Vale\\, Ines\\, Oro\"\n";
+        assert_eq!(read(file.as_bytes()).unwrap(), [entry("Low Tide", "Mira Vale, Ines, Oro", "", None, "")]);
     }
 
     #[test]

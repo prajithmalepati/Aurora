@@ -300,7 +300,7 @@ export function canonicalizeQuery(
  * Shift-click: goes directly to excluded (or removes if already excluded).
  *
  * If the current query is in custom mode (OR/parens/unknown terms),
- * falls back to appendTerm behavior — appends the atom with AND.
+ * appends the atom with AND.
  *
  * Returns null if the atom is unrepresentable (contains both quote chars).
  */

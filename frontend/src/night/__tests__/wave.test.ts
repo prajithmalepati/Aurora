@@ -60,12 +60,27 @@ describe("Wave", () => {
     expect(wave.swing(450, 500)).toBeCloseTo(calm, 1)
   })
 
-  it("follows over a second, not with every beat", () => {
+  it("answers a beat at once, along its whole length near the playhead, and lets it die away", () => {
     const { wave, play } = player()
     play(silent, 15)
-    const before = wave.swing(480, 540)
+    const along = () => [430, 460, 480].map((x) => wave.swing(x, 540))
+    const before = along()
     play(full, 0.1)
-    expect(wave.swing(480, 540) - before).toBeLessThan(1)
+    const beat = along().map((v, i) => v - before[i])
+    expect(Math.min(...beat)).toBeGreaterThan(2)
+    expect(Math.max(...beat) - Math.min(...beat)).toBeLessThan(3)
+    play(silent, 2)
+    expect(along()[2] - before[2]).toBeLessThan(1.5)
+  })
+
+  it("gives each strand a part of the music of its own", () => {
+    for (const band of [0, 1, 2]) {
+      const { wave, play } = player()
+      play(silent, 15)
+      const before = [0, 1, 2].map((k) => wave.swing(450, 500, k))
+      play([0, 1, 2, 3].map((i) => Number(i === band)) as Levels4, 0.3)
+      expect([0, 1, 2].filter((k) => wave.swing(450, 500, k) > before[k] + 2)).toEqual([band])
+    }
   })
 
   it("carries what was heard back from the playhead at its own speed", () => {
@@ -106,4 +121,16 @@ describe("Wave", () => {
     draw(1)
     expect(ctx.quadraticCurveTo).toHaveBeenCalled()
   })
+})
+
+it("goes over into the shape of a song of which more has come", () => {
+  const loud = song((s) => (s < 100 ? 0.1 : 0.9))
+  const [growing, whole] = [player(null), player(loud)]
+  for (const p of [growing, whole]) p.play(full, 2)
+  const before = growing.wave.swing(450, 600)
+  growing.wave.fit(loud, 200, 600, true)
+  expect(growing.wave.swing(450, 600)).toBe(before)
+  expect(Math.abs(before - whole.wave.swing(450, 600))).toBeGreaterThan(0.1)
+  for (const p of [growing, whole]) p.play(full, 6)
+  expect(growing.wave.swing(450, 600)).toBeCloseTo(whole.wave.swing(450, 600), 1)
 })

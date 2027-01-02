@@ -1,12 +1,13 @@
 /* The running import. It lives here so that closing the scan dialog does not end it. */
 import { create } from "zustand"
-import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api, askServer, refusal } from "@/lib/api"
+import { eventsOf } from "@/lib/events"
 import { errorMessage } from "@/lib/errorMessage"
 import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
-import type { ScanRequest } from "@/components/scanner/playlistMode"
+import type { ScanRequest } from "@/lib/playlistMode"
 import type { ApiResponse, ScanResult } from "@/types"
 
 /** How often the lists may take in new songs while the import runs. */
@@ -24,7 +25,8 @@ interface ImportState {
   progress: { done: number; total: number; current: string } | null
   result: ScanResult | null
   error: string | null
-  start: (request: ScanRequest, watch: boolean) => Promise<void>
+  /** One folder, or several read one after the other (a phone ticks them). */
+  start: (request: ScanRequest | ScanRequest[], watch: boolean) => Promise<void>
   stop: () => void
   /** Forgets the outcome of a finished import. */
   clear: () => void
@@ -78,44 +80,39 @@ async function askForChanges() {
 
 /** Songs that came into a watched folder by themselves show up without a click. */
 export function followWatchedFolders(): void {
-  void askForChanges()
-  setInterval(() => void askForChanges(), ASK_MS)
-  document.addEventListener("visibilitychange", () => void askForChanges())
-  window.addEventListener("focus", () => void askForChanges())
-}
-
-/** The `data:` events of a server-sent stream. */
-async function* events(res: Response): AsyncGenerator<Record<string, unknown>> {
-  const reader = res.body!.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ""
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) return
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split("\n")
-    buffer = lines.pop() ?? ""
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue
-      try {
-        yield JSON.parse(line.slice(6))
-      } catch {
-        // a line that is not ours
-      }
-    }
+  let timer: ReturnType<typeof setInterval> | undefined
+  // the clock stands still while nobody looks: a sleeping phone is not woken by it
+  const seen = () => {
+    clearInterval(timer)
+    if (document.visibilityState === "visible") timer = setInterval(() => void askForChanges(), ASK_MS)
+    void askForChanges()
   }
+  seen()
+  document.addEventListener("visibilitychange", seen)
+  window.addEventListener("focus", () => void askForChanges())
 }
 
 async function watchFolder(request: ScanRequest) {
   try {
     await api.post("/watch", { path: request.folder_path, folder_playlists: request.folder_playlists === true })
-    toast.success("Folder added to watch list")
   } catch {
-    toast.error("Failed to add folder to watch list")
+    toast.error("New music in this folder will not be added by itself")
   }
 }
 
-function announce(result: ScanResult) {
+/** What two folders brought, as one. */
+function together(a: ScanResult, b: ScanResult): ScanResult {
+  const sum = { ...a } as unknown as Record<string, unknown>
+  for (const [key, value] of Object.entries(b)) {
+    const had = sum[key]
+    if (typeof value === "number") sum[key] = ((had as number) ?? 0) + value
+    else if (Array.isArray(value)) sum[key] = [...((had as unknown[]) ?? []), ...(value as unknown[])]
+  }
+  return sum as unknown as ScanResult
+}
+
+/** `seen` when the page itself says that the songs are in: a message would lie on its button. */
+function announce(result: ScanResult, seen: boolean) {
   const parts: string[] = []
   const { imported, new_songs: added = imported, moved = 0 } = result
   const updated = imported - added - moved
@@ -124,7 +121,7 @@ function announce(result: ScanResult) {
   if (updated > 0) parts.push(`${updated} updated`)
   if (result.replaced) parts.push(`${result.replaced} upgraded`)
   if (result.playlists_created) parts.push(result.playlists_created === 1 ? "1 playlist" : `${result.playlists_created} playlists`)
-  toast.success(parts.length ? `Imported: ${parts.join(", ")}` : "Scan complete — nothing new")
+  if (!seen) toast.success(parts.length ? `Imported: ${parts.join(", ")}` : "Scan complete — nothing new")
   const failed = result.errors.length
   if (failed) toast.error(`${failed} ${failed === 1 ? "file" : "files"} could not be read`)
 }
@@ -146,26 +143,26 @@ export const useImportStore = create<ImportState>((set, get) => ({
 
   start: async (request, watch) => {
     if (get().running) return
+    const requests = [request].flat()
     const controller = new AbortController()
     abort = controller
-    set({ running: true, folderPath: request.folder_path, progress: null, result: null, error: null })
+    set({ running: true, folderPath: requests[0].folder_path, progress: null, result: null, error: null })
     if (get().welcoming) get().closeDialog()
     let refreshed = Date.now()
     // from here on another import may run, whose state this one leaves alone
     let ended = false
-    try {
-      const token = getAuroraToken()
-      const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
+    let all: ScanResult | null = null
+    /** One folder, to its end. */
+    const read = async (request: ScanRequest) => {
+      const res = await askServer("/scan/stream", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { "X-Aurora-Token": token } : {}) },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
         signal: controller.signal,
       })
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: "Unknown error" }))
-        throw new Error(err.detail || res.statusText)
-      }
-      for await (const event of events(res)) {
+      if (!res.ok) throw await refusal(res)
+      let told = false
+      for await (const event of eventsOf(res) as AsyncGenerator<Record<string, unknown>>) {
         if (event.type === "total") {
           set({ progress: { done: 0, total: event.total as number, current: "" } })
         } else if (event.type === "progress") {
@@ -176,18 +173,27 @@ export const useImportStore = create<ImportState>((set, get) => ({
             showNewSongs()
           }
         } else if (event.type === "done") {
+          told = true
           const result = event as unknown as ScanResult
+          all = all ? together(all, result) : result
+          if (request !== requests.at(-1)) continue
           ended = true
-          set({ running: false, progress: null, result })
+          set({ running: false, progress: null, result: all })
           showNewSongs()
-          announce(result)
-          if (watch) await watchFolder(request)
+          announce(all, get().welcoming)
+          if (watch) for (const one of requests) await watchFolder(one)
         } else if (event.type === "error") {
           throw new Error(event.message as string)
         }
       }
       // A stream that ends without saying how it went
-      if (!ended) throw new Error("The scan was interrupted")
+      if (!told) throw new Error("The scan was interrupted")
+    }
+    try {
+      for (const one of requests) {
+        set({ folderPath: one.folder_path })
+        await read(one)
+      }
     } catch (err: unknown) {
       if (ended) return
       if (controller.signal.aborted) {

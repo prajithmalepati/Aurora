@@ -10,7 +10,7 @@ import { useShelfShown } from "@/components/shelf/useShelfShown"
 import "@/components/shelf/shelf.css"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { stage } from "@/night/appStage"
 import { useStage } from "@/night/stage"
 import { useMakeWay } from "./useMakeWay"
@@ -37,7 +37,7 @@ interface ViewHeaderProps {
   actions?: ReactNode
   /** What the page is about, for its menu. */
   menu?: () => Target
-  search?: { value: string; onChange: (value: string) => void; placeholder: string }
+  search?: { value: string; onChange: (value: string) => void; placeholder: string; focus?: boolean }
   /** What stands above the list: the covers of its songs, or an album among others. */
   shelf?: ShelfOf | AlbumsOf
   /** The page's songs are not here yet: the ground it is going to have stays, and Play has its place. */
@@ -121,6 +121,8 @@ export function ViewHeader({ shelf: given, pending, roomy, title, count, above, 
 type Parts = Omit<ViewHeaderProps, "title">
 
 function PlayButtons({ onPlay, onShuffle, playLabel = "Play", shuffleLabel = "Shuffle", disabled, busy, pending, search }: Parts) {
+  // the page of a phone that is only a search never has any
+  if (search?.focus) return null
   // songs on their way, or a search that finds none: the title stays where it is
   if (!onPlay && !onShuffle && !pending && !search?.value) return null
   const button = (name: string, look: string, sign: ReactNode, press?: () => void) => (
@@ -144,6 +146,7 @@ function Controls({ tools, actions, menu, search }: Parts) {
           <Search className="h-4 w-4" aria-hidden="true" />
           <input
             type="search"
+            autoFocus={search.focus}
             placeholder={search.placeholder}
             value={search.value}
             onChange={(e) => search.onChange(e.target.value)}

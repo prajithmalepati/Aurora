@@ -1,0 +1,4 @@
+# The server brings Microsoft's C runtime along, as the window does. Otherwise it only starts on a Windows where some
+# other program has installed it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

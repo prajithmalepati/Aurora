@@ -3,7 +3,7 @@ import { paintPage } from "../paintPage"
 import type { SceneFrame } from "../scene"
 
 const frame: SceneFrame = {
-  lifted: 1, flying: true, idle: false, key: "rgb(120 150 255)", queue: [], shelf: [], pop: 0, aside: 0, land: "rgb(1 2 3)", shore: { x: 0, y: 0, a: 0 },
+  lifted: 1, flying: true, idle: false, key: "rgb(120 150 255)", queue: [], shelf: [], aside: 0, land: "rgb(1 2 3)", shore: { x: 0, y: 0, a: 0 },
   sky: [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [0, 1, 1]],
 }
 

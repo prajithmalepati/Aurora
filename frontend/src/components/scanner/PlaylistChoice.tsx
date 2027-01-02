@@ -1,5 +1,5 @@
 import { Input } from "@/components/ui/input"
-import type { PlaylistMode } from "./playlistMode"
+import type { PlaylistMode } from "@/lib/playlistMode"
 
 const LABELS: [PlaylistMode, string][] = [
   ["none", "None"],

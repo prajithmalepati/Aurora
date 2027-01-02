@@ -3,52 +3,32 @@ import { makeFolderPlaylists } from "@/components/folders/makePlaylists"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { savePlaylist } from "@/lib/savePlaylist"
+import { playSimilar } from "@/lib/similar"
 import { toast } from "@/lib/toast"
-import { emptyState, setPick } from "@/mix/model"
+import { artistKeys } from "@/lib/artists"
+import { emptyState, prune, setPick } from "@/mix/model"
 import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
+import { chooseOnYouTube, useYouTubeStore } from "@/stores/youtubeStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useKept } from "@/stores/keptStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { refresh } from "@/stores/refresh"
 import { showInList } from "@/stores/revealStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 import { useTagStore } from "@/stores/tagStore"
-import type { ApiResponse, PlaylistDetail, Song } from "@/types"
-import { folderOf } from "./folderOf"
-import { closeMenu, useMenu } from "./store"
-import { byIds } from "./targets"
-import type { ItemId, Target } from "./types"
+import type { ApiResponse, Song } from "@/types"
+import { folderOf } from "@/lib/folderOf"
+import { closeMenu, useMenu } from "@/stores/menuStore"
+import { byIds } from "@/lib/songsByIds"
+import type { ItemId, Target } from "@/lib/menuTarget"
 
 type MusicTarget = Exclude<Target, { kind: "setting" }>
 
 const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
-
-/** After a change: read again what is on screen, where it stands. */
-export async function refresh(): Promise<void> {
-  const playlists = usePlaylistStore.getState()
-  const open = playlists.activePlaylist?.id
-  await Promise.all([
-    useSongStore.getState().takeInNewSongs(),
-    useTagStore.getState().fetchTags(),
-    playlists.fetchPlaylists(),
-    // quietly: fetchPlaylistDetail would swap the list for placeholders
-    open === undefined
-      ? null
-      : api.get<ApiResponse<PlaylistDetail>>(`/playlists/${open}`).then(
-          (res) => {
-            if (usePlaylistStore.getState().activePlaylist?.id === open) {
-              usePlaylistStore.setState({ activePlaylist: res.data })
-            }
-          },
-          () => {},
-        ),
-  ])
-  useMenu.setState((s) => ({ revision: s.revision + 1 }))
-  if (useFilterStore.getState().query.trim()) void useFilterStore.getState().executeFilter()
-}
 
 async function playable(t: MusicTarget): Promise<Song[] | null> {
   const list = (t.music.known ?? (await t.music.load())).filter(isPlayable)
@@ -112,7 +92,7 @@ export async function addToPlaylist(t: MusicTarget, playlist: { id: number; name
 }
 
 export async function newPlaylist(t: MusicTarget, name: string): Promise<void> {
-  const id = await usePlaylistStore.getState().createPlaylist({ name })
+  const id = await usePlaylistStore.getState().createPlaylist({ name }, { quiet: true })
   await addToPlaylist(t, { id, name })
 }
 
@@ -145,9 +125,13 @@ export async function setTag(list: Song[], name: string, on: boolean): Promise<S
   return now
 }
 
-export function goToArtist(name: string) {
+function goToArtist(name: string) {
   const { change } = useMix.getState()
-  change((s) => setPick({ ...emptyState(), arrange: s.arrange }, `artist:${name.toLowerCase()}`, 1))
+  const { index } = useMix.getState()
+  change((s) => {
+    const all = artistKeys(name).reduce((state, key) => setPick(state, `artist:${key}`, 1), { ...emptyState(), arrange: s.arrange })
+    return index ? prune(all, index) : all
+  })
   useMix.setState({ scroll: 0 })
   showCovers()
   useSongStore.getState().setView({ kind: "filter" })
@@ -174,7 +158,7 @@ async function edit(t: MusicTarget) {
 }
 
 async function remove(t: MusicTarget) {
-  if (t.kind === "playlist") useMenu.setState({ dialog: { kind: "delete-playlist", id: t.id, name: t.name } })
+  if (t.kind === "playlist") useMenu.setState({ dialog: { kind: "delete-playlist", id: t.id, name: t.name, online: t.online } })
   else if (t.kind === "smart") useMenu.setState({ dialog: { kind: "delete-smart", sp: t.sp } })
   else if (t.kind === "tag") {
     const tag = useTagStore.getState().tags.find((x) => x.name === t.name)
@@ -200,6 +184,13 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       return playNext(t)
     case "queue":
       return addToQueue(t)
+    case "similar":
+      return playSimilar((await t.music.load())[0])
+    case "addToLibrary":
+      for (const song of await t.music.load()) await useYouTubeStore.getState().addToLibrary(song)
+      return
+    case "choose":
+      return chooseOnYouTube((await t.music.load())[0])
     case "album":
       if ("album" in t && t.album) {
         useMenu.setState({ visit: { album: t.album, by: t.albumBy } })
@@ -263,9 +254,13 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "delete":
     case "deleteSongs":
       return remove(t)
+    // these two open a list of their own, and `run` has answered the third
+    case "playlists":
+    case "tags":
+    case "reset":
+      return
   }
 }
-
 
 export function run(id: ItemId, t: Target): void {
   closeMenu()

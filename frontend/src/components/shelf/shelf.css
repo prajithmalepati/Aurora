@@ -6,7 +6,13 @@
   --head: 68px;
   /* what the page keeps free above its content */
   --stage-pad: 0px;
-  --stage-left: 252px;
+}
+/* its measure, there on every page */
+.stage-room {
+  position: absolute;
+  width: 0;
+  height: var(--stage);
+  visibility: hidden;
 }
 .shelf-room {
   position: sticky;
@@ -65,21 +71,31 @@
   outline: 2px solid var(--night-lit);
   outline-offset: 5px;
 }
-.shelf-ring span {
+.shelf-ring p {
   position: absolute;
   left: 50%;
   bottom: 8px;
   translate: -50% 0;
   width: max-content;
   max-width: min(360px, 40vw);
-  padding: 3px 10px;
-  border-radius: 8px;
+  padding: 4px 11px 5px;
+  border-radius: 9px;
   background: rgb(8 9 13 / 0.86);
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.35;
+  text-align: center;
+}
+.shelf-ring p > * {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.shelf-ring b {
+  font-weight: 640;
+}
+.shelf-ring span {
+  color: var(--night-t2);
 }
 [data-night-now] .shelf-ring {
   display: none;
@@ -326,8 +342,8 @@
 .shelf-head:is([data-tight="4"], [data-tight="5"]) .shelf-name:has(> .shelf-title:not(:first-child)) {
   min-width: 110px;
 }
-/* where the line has no room beside the name it stands under it, inside the head's height. It takes its width from the
-   name and not the other way round, down to a least one */
+/* where the line has no room beside the name it stands under it, inside the head's height. Where the head
+   has to give way, it takes its width from the name and not the other way round, down to a least one */
 @container page (max-width: 900px) {
   .shelf-head .shelf-name > :not(.shelf-title) {
     display: none;
@@ -347,7 +363,6 @@
   }
   .shelf-title p {
     max-width: none;
-    contain: inline-size;
     font-size: 12.5px;
     line-height: 1.3;
   }
@@ -362,6 +377,15 @@
 }
 .shelf-head[data-tight] .shelf-title:has(p) {
   min-width: 110px;
+}
+/* a length that has no room goes as a whole: it moves to a second line, which is not shown */
+.shelf-head[data-tight]:not(:has(.count-more)) .shelf-title p:has(.count-length) {
+  height: 1.3em;
+  white-space: normal;
+}
+.shelf-head[data-tight]:not(:has(.count-more)) .count-length {
+  display: inline-block;
+  white-space: pre;
 }
 .shelf-head[data-tight] .shelf-title h1 {
   font-size: clamp(26px, 4.4vh, 36px);
@@ -530,4 +554,9 @@ html:not([data-shelf]) .folder-tree {
 /* the sky is all around: the copy of the scene, not a color, covers the rows under the headings */
 [data-sky-around][data-stage] :is(.song-head:first-child, .night-sidebar)::before {
   display: none;
+}
+/* the aurora keeps its colors there, so the quiet words are lighter instead */
+[data-sky-around] :is(.song-head, .shelf-head, .night-sidebar) {
+  --text-2: var(--text);
+  --text-3: var(--text);
 }

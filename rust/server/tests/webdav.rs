@@ -1,5 +1,6 @@
 //! Cloud storage over WebDAV: adding it, reading it and playing from it, against
 //! a small WebDAV server of our own.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 #[path = "common/cut.rs"]

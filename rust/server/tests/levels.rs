@@ -1,4 +1,5 @@
 //! GET /api/songs/{id}/levels: contract shape, disk cache, 404s; and /waveform, which is made when first asked for.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -15,6 +16,7 @@ use aurora_server::AppState;
 // uses its own song id.
 static DATA: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
     let dir = tempfile::tempdir().unwrap();
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
     // SAFETY: runs once, before any code in this binary reads the variable.
     unsafe { std::env::set_var("AURORA_DATA_DIR", dir.path()) };
     dir
@@ -216,4 +218,22 @@ async fn a_song_without_a_file_has_an_empty_waveform_and_an_unknown_song_none() 
     let (st, v) = ask(&app, "/api/songs/61/waveform".into()).await;
     assert_eq!((st, &v["data"]), (StatusCode::OK, &serde_json::json!([])));
     assert_eq!(ask(&app, "/api/songs/62/waveform".into()).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_spectrum_of_a_file_has_a_picture_and_a_verdict() {
+    use base64::Engine;
+    let dir = tempfile::tempdir().unwrap();
+    let audio = dir.path().join("a.wav");
+    write_tone(&audio, 4);
+    let (st, v) = ask(&app_with_song(70, Some(&audio)), "/api/songs/70/spectrum".into()).await;
+    let found = &v["data"];
+    // one low tone says nothing of the high pitches
+    assert_eq!((st, &found["verdict"], &found["edge_hz"]), (StatusCode::OK, &"unclear".into(), &Value::Null));
+    let picture = base64::engine::general_purpose::STANDARD.decode(found["picture"].as_str().unwrap()).unwrap();
+    assert!(picture.len() > 256 && picture.len() % found["rows"].as_u64().unwrap() as usize == 0);
+
+    std::fs::write(&audio, b"RIFF and no sound").unwrap();
+    assert_eq!(ask(&app_with_song(71, Some(&audio)), "/api/songs/71/spectrum".into()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(ask(&app_with_song(72, None), "/api/songs/72/spectrum".into()).await.0, StatusCode::NOT_FOUND);
 }

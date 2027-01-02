@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { create } from "zustand"
+import { onAndroid } from "@/lib/android"
 import { getBaseUrl } from "@/lib/api"
 import { coverAddress } from "@/lib/songSource"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -68,7 +69,7 @@ export function coverOf(song: Song): string | undefined {
     : coverAddress(song, 480)
 }
 
-export function nowPlaying(song: Song, player: { isPlaying: boolean; seek: number; duration: number }): NowPlaying {
+function nowPlaying(song: Song, player: { isPlaying: boolean; seek: number; duration: number }): NowPlaying {
   return {
     id: song.id,
     title: song.title,
@@ -104,7 +105,8 @@ export function isNews(told: Told | null | undefined, now: NowPlaying | null, ti
 
 /** Keeps the shell told, and hands on its buttons. Nothing happens outside the shell. */
 export function connectShellMedia(press: (button: Button) => void): () => void {
-  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return () => {}
+  // on a phone the player itself has the entry and the buttons
+  if (onAndroid || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return () => {}
   // undefined: a page before a reload may have left a song there
   let told: Told | null | undefined
   let seek = NaN

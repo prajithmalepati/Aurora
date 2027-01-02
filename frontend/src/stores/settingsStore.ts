@@ -1,14 +1,18 @@
 import { create } from "zustand"
+import { onAndroid } from "@/lib/android"
 import { FLAT, toEqualizer, type Equalizer } from "@/lib/equalizer"
 import { toKeys, type ChangedKeys } from "@/lib/shortcuts"
 import { store, stored } from "@/lib/storage"
 
-export type AudioEngine = "web" | "native"
+type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
 export type LightShow = "full" | "calm" | "off"
 /** what the northern lights look like */
 export type Aurora = "ribbons" | "silk" | "curtains"
 export type Pulse = "off" | "soft" | "strong"
+
+/** "Aurora behind lists" until it is changed. On a phone the covers that stand on the ground are too wide for the screen. */
+export const SKY_AROUND = onAndroid
 
 /** percent of the aurora's own brightness */
 export const BRIGHTNESS = { min: 25, max: 150 }
@@ -139,7 +143,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const raw = load<string>("aurora-sky-kind", "ribbons")
     return raw === "silk" || raw === "curtains" ? raw : "ribbons"
   })(),
-  skyAround: load<boolean>("aurora-sky-around", false) === true,
+  skyAround: load<boolean>("aurora-sky-around", SKY_AROUND) === true,
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
   dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
 
@@ -236,8 +240,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
 
   setShowTranslation: (on) => {
-    localStorage.setItem("aurora-translation", JSON.stringify(on))
     set({ showTranslation: on })
+    store("aurora-translation", JSON.stringify(on))
   },
 
   setLyricsOnlineLookup: (on) => {
@@ -252,7 +256,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
 
   setTools: (tools) => {
-    localStorage.setItem("aurora-tools", JSON.stringify(tools))
+    // stored first, as for the assistant
+    store("aurora-tools", JSON.stringify(tools))
     set({ tools })
   },
 
@@ -262,7 +267,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const snapped = snapZoom(level)
     set({ zoomLevel: snapped })
     store("aurora-zoom", JSON.stringify(snapped))
-    applyWebviewZoom(snapped)
+    void applyWebviewZoom(snapped)
   },
 
   zoomIn: () => {
@@ -270,7 +275,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const next = snapZoom(current + 10)
     set({ zoomLevel: next })
     store("aurora-zoom", JSON.stringify(next))
-    applyWebviewZoom(next)
+    void applyWebviewZoom(next)
   },
 
   zoomOut: () => {
@@ -278,17 +283,17 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const next = snapZoom(current - 10)
     set({ zoomLevel: next })
     store("aurora-zoom", JSON.stringify(next))
-    applyWebviewZoom(next)
+    void applyWebviewZoom(next)
   },
 
   zoomReset: () => {
     set({ zoomLevel: 100 })
     store("aurora-zoom", JSON.stringify(100))
-    applyWebviewZoom(100)
+    void applyWebviewZoom(100)
   },
 
   applyZoom: () => {
     const level = useSettingsStore.getState().zoomLevel
-    applyWebviewZoom(level)
+    void applyWebviewZoom(level)
   },
 }))

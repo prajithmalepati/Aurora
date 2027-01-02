@@ -1,7 +1,8 @@
 /* The light show as three small skies that do what they are called. */
 import { useEffect, useRef } from "react"
 import { AlbumArt } from "@/components/songs/AlbumArt"
-import { levelsAt, loadLevels, type Levels } from "@/night/levels"
+import { followLevels } from "@/night/followLevels"
+import { levelsAt, type Levels } from "@/night/levels"
 import { stage } from "@/night/appStage"
 import { OWN_PALETTE, type RGB } from "@/night/palette"
 import { createSmallSkies, SMALL_SKY } from "@/night/smallSkies"
@@ -29,7 +30,8 @@ export function SkyChoice() {
     const canvases = [...box.current!.querySelectorAll("canvas")]
     if (!skies) return
     let levels: Levels | null = null
-    if (songId) void loadLevels(songId).then((l) => (levels = l))
+    const { currentSong } = usePlayerStore.getState()
+    const unfollow = currentSong?.id === songId && currentSong ? followLevels(currentSong, (l) => (levels = l)) : () => {}
     let colours: RGB[] = OWN_PALETTE.pal
     const offFrame = stage.onFrame((frame) => (colours = frame.sky))
     const still = window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -56,6 +58,7 @@ export function SkyChoice() {
     return () => {
       cancelAnimationFrame(raf)
       offFrame()
+      unfollow()
       canvases.forEach((c) => delete c.dataset.drawn)
       skies.dispose()
     }

@@ -1,9 +1,10 @@
 /* One group's menu: include, leave out, and how many songs each would give. */
 import { Ban, Check, Search } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { fold, type FacetValue, type GroupId, type LibraryIndex } from "@/mix/index"
+import { onNewSize, touched } from "@/lib/phone"
+import { fold } from "@/lib/finder"
+import type { FacetValue, GroupId, LibraryIndex } from "@/mix/index"
 import { GROUPS, setJoin, setPick, type MixState, type PickMode } from "@/mix/model"
-import { stage } from "@/night/appStage"
 import { ROW, rowsInView, scrollTo } from "./rows"
 
 /** more values than this get a find box and, where there is room, two columns */
@@ -32,24 +33,18 @@ function place(panel: HTMLElement, anchor: HTMLElement) {
   panel.style.transformOrigin = `${button.x + button.width / 2 - x}px 0`
 }
 
-/** The wall steps back while the panel is open, and it closes when anything else is pressed. */
+/** The panel closes when anything else is pressed. */
 function usePanel(panel: React.RefObject<HTMLDivElement | null>, anchor: HTMLElement, close: () => void) {
-  useLayoutEffect(() => {
-    stage.setPanel(true)
-    return () => {
-      stage.setPanel(false)
-    }
-  }, [panel])
   useEffect(() => {
     const outside = (event: PointerEvent) => {
       const target = event.target as Element
       if (!panel.current?.contains(target) && !target.closest("[data-filter]")) close()
     }
     document.addEventListener("pointerdown", outside)
-    window.addEventListener("resize", close)
+    const stop = onNewSize(close)
     return () => {
       document.removeEventListener("pointerdown", outside)
-      window.removeEventListener("resize", close)
+      stop()
     }
   }, [panel, close])
   // its height changes with what the find box leaves
@@ -111,7 +106,7 @@ export function FilterMenu({ group, anchor, index, state, counts, onChange, onCl
   }
 
   useEffect(() => {
-    panel.current?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true })
+    panel.current?.querySelector<HTMLElement>(touched() ? "button" : "input, button")?.focus({ preventScroll: true })
   }, [])
   // the row the arrows went to may only now be drawn
   useLayoutEffect(() => {

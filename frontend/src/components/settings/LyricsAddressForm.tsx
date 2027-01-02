@@ -8,7 +8,7 @@ export function LyricsAddressForm({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = async (e: React.SubmitEvent) => {
     e.preventDefault()
     setBusy(true)
     setProblem(null)

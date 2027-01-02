@@ -1,10 +1,10 @@
 import type { Song } from "@/types"
 import { GripVertical } from "lucide-react"
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable } from "@/stores/playerStore"
+import { isPlayable, useWhatPlays } from "@/stores/playerStore"
 import { memo } from "react"
 import { menuProps } from "@/components/menu/menuProps"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import type { ColumnDef, CellCtx } from "./columns"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
@@ -58,7 +58,7 @@ export const SongRow = memo(function SongRow({
     ? {
         transform: CSS.Transform.toString(transform),
         transition,
-        opacity: isDragging ? 0.4 : 1,
+        ...(isDragging ? { opacity: 0.4 } : {}),
         ...(isOver && !isDragging ? { borderTop: "2px solid var(--night-lit)", marginTop: -2 } : {}),
       }
     : {}
@@ -72,6 +72,7 @@ export const SongRow = memo(function SongRow({
     if (isPlayable(song) && !actions.play(song, index)) playSong(song)
   }
 
+  useWhatPlays()
   const canPlay = isPlayable(song)
   const menu = menuProps(menuTarget)
 
@@ -111,7 +112,7 @@ export const SongRow = memo(function SongRow({
         {/* Drag handle cell (playlist mode — outside registry) */}
         {isDraggable && (
           <td
-            className="py-2 w-4 text-center cursor-grab active:cursor-grabbing"
+            className="song-grip py-2 w-4 text-center cursor-grab active:cursor-grabbing"
             {...attributes}
             {...listeners}
             aria-label={`Move ${song.title}`}

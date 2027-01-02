@@ -1,21 +1,4 @@
-/**
- * useAudioPlayer — WD-11 stale-end-handler guard regression tests.
- *
- * The tick-triggered repeat-one crossfade race (WD-11) is a timing issue between
- * two async paths inside a React hook that depends on Howler.js, AudioContext, and
- * DOM timers. Full reproduction requires browser integration (Playwright) with real
- * audio playback — node-level Vitest cannot render the hook or drive audio events.
- *
- * What we CAN test at the store level:
- * - the store's next() still advances in repeat-one mode
- *
- * The stale-engine guard itself (`engineRef.current !== engine`) is a simple
- * identity check inside the end handler — verified by code review and the
- * debug logging enabled via localStorage.setItem("aurora-debug-audio", "1").
- *
- * For browser-level regression, use the Playwright repro scripts in /tmp/
- * (aurora-fadelock-*.mjs) which exercise the full crossfade pipeline.
- */
+/* What the player's store does at a song's end. The crossfades themselves are checked in a real browser: e2e/playback.mjs. */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
 // Mock localStorage for node environment
@@ -83,6 +66,18 @@ describe("play-report: only news, once per play instance", () => {
     expect(post).toHaveBeenLastCalledWith("/songs/42/played", more)
     report.report("42", BODY)
     expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it("tells of a song from outside the library with its name", async () => {
+    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
+    const post = vi.fn(() => Promise.resolve())
+    const guest = { ...makeSong(-5), album: null, duration: 200.4, source: "addon:aurora.youtube", external_id: "abc", artwork_url: "https://i/1.jpg" }
+    createPlayReport(post, guest).report("-5", BODY)
+    const song = { external_id: "abc", title: guest.title, artist: guest.artist, album: null, duration: 200, artwork_url: "https://i/1.jpg" }
+    expect(post).toHaveBeenCalledExactlyOnceWith("/addons/aurora.youtube/heard", { song, ...BODY })
+    // not known which one it was
+    createPlayReport(post).report("-5", BODY)
+    expect(post).toHaveBeenCalledOnce()
   })
 
   it("starts anew after reset: the next loop of a repeating song", async () => {

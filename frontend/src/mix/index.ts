@@ -1,6 +1,8 @@
 /* The library as typed columns. Everything a click needs is prepared here once (integer codes,
    folded search text, sort orders), so that filtering only walks arrays. */
 import { api } from "@/lib/api"
+import { artistKey, artistsOf, firstArtist } from "@/lib/artists"
+import { searchText } from "@/lib/finder"
 
 export interface Named {
   id: number
@@ -8,7 +10,7 @@ export interface Named {
 }
 
 /** `GET /api/library/index`: one entry per song in every column, ordered by id, null where unknown. */
-export interface SongColumns {
+interface SongColumns {
   id: number[]
   title: (string | null)[]
   artist: (string | null)[]
@@ -32,13 +34,15 @@ export interface LibraryIndexData {
   songs: SongColumns
   tags: Named[]
   playlists: Named[]
+  /** genres in lower case that are another one in another language or spelling, and that one */
+  genres?: Record<string, string>
 }
 
 export type GroupId = "genre" | "era" | "artist" | "playlist" | "tag" | "length"
 export type Arrange = "colour" | "year" | "artist"
 
 export interface FacetValue {
-  /** genre or artist name in lower case, "1990s" or "unknown", playlist or tag id, "short", "mid" or "long" */
+  /** genre in lower case, artist as in `artistKey`, "1990s" or "unknown", playlist or tag id, "short", "mid" or "long" */
   value: string
   /** `group:value`, which is how a pick names it */
   key: string
@@ -46,9 +50,11 @@ export interface FacetValue {
   label: string
   /** songs in the whole library that have it */
   total: number
+  /** every way it is written, where that is more than one without looking at capitals */
+  spellings?: string[]
 }
 
-export interface Facet {
+interface Facet {
   /** in the order a menu lists them */
   values: FacetValue[]
   /** song i has the values `codes[offsets[i]..offsets[i + 1]]` */
@@ -65,7 +71,7 @@ export interface LibraryIndex {
   id: Int32Array
   /** seconds, 0 where unknown */
   duration: Int32Array
-  /** folded "title artist album" */
+  /** title, artist and album as `searchText` */
   search: string[]
   facets: Record<GroupId, Facet>
   /** song to cover: one cover per album, and one per song without an album */
@@ -80,25 +86,14 @@ export interface LibraryIndex {
   trackOrder: Int32Array
 }
 
-const LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d" }
-
-/** Lower case without accents. Marks that are letters' own (kana, Indic vowels) stay. */
-export function fold(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .normalize("NFC")
-    .replace(/[øłđ]/g, (c) => LETTERS[c])
-}
-
 const LENGTHS: Record<string, string> = { short: "Under 3 min", mid: "3 to 5 min", long: "Over 5 min" }
 const lengthOf = (seconds: number) => (seconds < 180 ? "short" : seconds <= 300 ? "mid" : "long")
 const eraOf = (year: number | null) => (year ? `${Math.floor(year / 10) * 10}s` : "unknown")
+/** "Rock/Hard Rock/Metal" are three, "Singer/Songwriter" is one. */
 const genresOf = (genre: string | null) =>
   genre
     ? // eslint-disable-next-line no-control-regex -- tag files separate several genres with NUL
-      genre.split(/[;\u0000]/).map((g) => g.trim()).filter(Boolean)
+      genre.split(/[;\u0000]|(?<!\bsinger\s*)\/|\/(?!\s*songwriter)/i).map((g) => g.trim()).filter(Boolean)
     : []
 
 const lower = (text: string | null) => (text ?? "").toLowerCase()
@@ -148,12 +143,19 @@ function facet(
     }
     offsets[song + 1] = codes.length
   }
-  values.forEach((v, code) => (v.label = label(commonest(spellings[code]))))
+  values.forEach((v, code) => {
+    v.label = label(commonest(spellings[code]))
+    const ways = new Map([...spellings[code].keys()].map((text) => [lower(text), text]))
+    if (ways.size > 1) v.spellings = [...ways.values()]
+  })
   const sorted = [...values].sort(sort)
   const moved = new Int32Array(values.length)
   sorted.forEach((v, code) => (moved[found.get(v.value) as number] = code))
   return { values: sorted, offsets, codes: Int32Array.from(codes, (code) => moved[code]) }
 }
+
+/** An album artist that is no one. */
+const NOBODY = /^(various( artists)?|va|v\.a\.|unknown( artist)?)$/i
 
 function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, Facet>> {
   const { songs } = data
@@ -163,11 +165,18 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
     return facet(group, size, (i) => links[i].map(String), (v) => names.get(v) ?? v, byCount)
   }
   const asIs = (value: string) => value
-  const genre = facet("genre", size, (i) => genresOf(songs.genre[i]), asIs, byCount, lower)
+  const genre = facet("genre", size, (i) => genresOf(songs.genre[i]), asIs, byCount, (text) => data.genres?.[lower(text)] ?? lower(text))
   yield
   const era = facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue)
   yield
-  const artist = facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i] as string] : []), asIs, byCount, lower)
+  // a film's music director often stands with the album only
+  const credits = artistsOf([...songs.artist, ...songs.album_artist])
+  const artistsAt = (i: number) => {
+    const named = new Map(credits[i].map((name) => [artistKey(name), name]))
+    for (const name of credits[size + i]) if (!NOBODY.test(name) && !named.has(artistKey(name))) named.set(artistKey(name), name)
+    return [...named.values()]
+  }
+  const artist = facet("artist", size, artistsAt, asIs, byCount, artistKey)
   yield
   const playlist = linked("playlist", songs.playlists, data.playlists)
   yield
@@ -176,7 +185,7 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
   const length = facet(
     "length",
     size,
-    (i) => (songs.duration[i] === null ? [] : [lengthOf(songs.duration[i] as number)]),
+    (i) => (songs.duration[i] === null ? [] : [lengthOf(songs.duration[i])]),
     (v) => LENGTHS[v],
     byLength,
   )
@@ -190,7 +199,7 @@ function coverName(songs: SongColumns, i: number): string {
   if (songs.album_artist[i]) return JSON.stringify(["albumartist", lower(songs.album_artist[i]), album])
   const picture = songs.art[i] || songs.artwork_url[i]
   if (picture) return JSON.stringify(["picture", picture, album])
-  return JSON.stringify(["artist", lower(songs.artist[i]), album])
+  return JSON.stringify(["artist", lower(firstArtist(songs.artist[i] ?? "")), album])
 }
 
 function buildCovers(songs: SongColumns) {
@@ -273,7 +282,7 @@ function* indexSteps(data: LibraryIndexData): Generator<void, LibraryIndex> {
   yield
   const facets = yield* buildFacets(data)
   yield
-  const search = songs.id.map((_, i) => fold(`${songs.title[i] ?? ""} ${songs.artist[i] ?? ""} ${songs.album[i] ?? ""}`))
+  const search = songs.id.map((_, i) => searchText([songs.title[i], songs.artist[i], songs.album[i]]))
   yield
   const order = yield* buildOrders(songs, covers.coverOf, covers.coverSong)
   yield

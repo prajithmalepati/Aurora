@@ -4,11 +4,14 @@ mod details;
 mod envelope;
 pub(crate) mod facets;
 mod filter;
+pub(crate) mod finding;
 mod folders;
 pub(crate) mod history;
 pub(crate) mod kept;
 pub(crate) mod library;
 pub(crate) mod lyrics;
+pub(crate) mod lyrics_choice;
+pub(crate) mod move_in;
 mod playlists;
 pub(crate) mod proxy;
 pub mod scanner;
@@ -16,13 +19,16 @@ pub(crate) mod scrobble;
 pub(crate) mod servers;
 mod smart_playlists;
 mod songs;
+pub mod sources;
 pub(crate) mod tag_io;
+pub(crate) mod take_along;
 mod tags;
 pub(crate) mod translator;
 pub(crate) mod update;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};
+pub use finding::go_on as go_on_finding;
 pub use details::{edit_details, restore_details, use_file_details};
 pub use filter::filter_endpoint;
 pub use folders::{get_folder_tree, get_folder_songs, make_folder_playlists};
@@ -36,7 +42,7 @@ pub use smart_playlists::{
     create_smart_playlist, delete_smart_playlist, get_smart_playlist, list_smart_playlists,
     resolve_smart_playlist, smart_playlist_covers, update_smart_playlist,
 };
-pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, song_levels, song_waveform, songs_by_ids, stream_song, update_song};
+pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, goes_with, list_songs, mark_played, song_levels, song_spectrum, song_waveform, songs_by_ids, stream_song, update_song};
 pub use tags::{
     assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tag_songs, tidy_tags,
     undo_tagging, untag_songs,

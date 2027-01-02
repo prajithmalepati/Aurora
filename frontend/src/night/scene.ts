@@ -4,6 +4,7 @@ import { CELL, COLS, Floor, NEAR, ROWS } from "./floor"
 import { calm, calmAt, levelsAt, type Levels, type Levels4 } from "./levels"
 import { clamp, lerp, smooth } from "./math"
 import {
+  drawSquare,
   landOf,
   loadCover,
   OWN_PALETTE,
@@ -16,30 +17,38 @@ import {
 } from "./palette"
 import { rgb } from "./ink"
 import type { Aurora } from "./shaders"
-import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
+import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomFrame, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
 import { changing, depth, GROUND, inSight, oneMove, Shelf, STANDS, type ShelfSongs } from "./shelf"
-import { spring, step, type Spring } from "./spring"
+import { glide, spring, step, type Spring } from "./spring"
 import type { Box } from "./layout"
 
 export type Mode = "full" | "calm" | "off"
 
-/** what a page has below it: covers standing on the ground above a list, a wall of covers, or the sky alone */
+/** what stands on the ground of a page: covers above its list, a wall of covers, or nothing */
 export type Ground = "covers" | "wall" | "none"
+
+/** The large picture of a cover that did not come is asked for again after this. */
+const AGAIN_MS = 5000
+
+/** see RoomFrame.lens */
+const LENS: RoomFrame["lens"] = [1.2, 24, 0.9, 18]
+/** a phone's panes are small and lie on the dim end of the ground: clearer, or they are gray cards */
+const PHONE_LENS: RoomFrame["lens"] = [2.1, 32, 2.1, 9]
 
 /** what people may turn down or off in the look */
 export interface Look {
   pulse: "off" | "soft" | "strong"
   /** the standing and the wall's covers move with the bass */
   bass: boolean
-  /** covers lying on the ground in Now Playing */
+  /** covers lying on the ground */
   floor: boolean
   /** the aurora's brightness, 1 as designed */
   brightness: number
   /** the room dims when nobody has moved for a while */
   dim: boolean
   aurora: Aurora
-  /** the clear sky over still water stands behind lists with covers too */
+  /** the horizon lies low on every page: the sky goes on behind lists and walls */
   around: boolean
 }
 
@@ -70,7 +79,7 @@ export interface TargetBox extends Box {
 
 /** A box of the page that is drawn as glass. */
 export interface GlassBox {
-  key: "top" | "back" | "panel" | "bar" | "side" | "sheet"
+  key: "top" | "back" | "bar"
   x: number
   y: number
   w: number
@@ -145,8 +154,6 @@ export interface SceneFrame {
   land: string
   /** where that land begins: below `y` from `x` on; `a` is how much of it there is */
   shore: { x: number; y: number; a: number }
-  /** 0..1, how far the filter panel is open */
-  pop: number
   /** 0..1, how far the cover has stepped aside for the lyrics */
   aside: number
 }
@@ -204,7 +211,7 @@ function picture(size: number, image: CanvasImageSource | null, cover: SceneCove
   // kept in memory: the palette is read back from it, which stalls a canvas that lives on the graphics card
   const g = canvas.getContext("2d", { willReadFrequently: true })!
   if (image) {
-    g.drawImage(image, 0, 0, size, size)
+    drawSquare(g, image, size)
     return canvas
   }
   if (!cover.letter) {
@@ -221,7 +228,7 @@ function picture(size: number, image: CanvasImageSource | null, cover: SceneCove
   return canvas
 }
 
-const browserHost = (): SceneHost => ({
+export const browserHost = (): SceneHost => ({
   now: () => performance.now(),
   frame: (callback) => requestAnimationFrame(callback),
   cancelFrame: (id) => cancelAnimationFrame(id),
@@ -273,11 +280,13 @@ interface Sleeve {
   palette: Palette
   /** its picture is in its layer, mipmaps and all: until then the layer may hold another cover's */
   ready: boolean
+  /** the address of the picture in its layer, null for a lettered sleeve */
+  shown: string | null
 }
 
 const sleeve = (cover: SceneCover, i: number): Sleeve => ({
   cover, i, x: 0, y: 0, z: 100, v: 0, l: 0, vx: 0, vy: 0, vz: 0, vv: 0, vl: 0,
-  tx: 0, ty: 0, tz: 100, tv: 0, k: 100, palette: PLACEHOLDER_PALETTE, ready: false,
+  tx: 0, ty: 0, tz: 100, tv: 0, k: 100, palette: PLACEHOLDER_PALETTE, ready: false, shown: null,
 })
 
 /** A cover that is in the hand, or on its way from there to its place. */
@@ -306,12 +315,17 @@ interface HeroLayer {
   at: number
   /** the light of the cover */
   tint: RGB
+  /** holds a lettered sleeve, as the cover had no address */
+  lettered?: boolean
 }
 
 /** ms between two frames that are too many: under 45 a second */
 const LATE = 22.5
 /** while pictures arrive one by one, their mipmaps are made at most this often */
 const MIP_EVERY = 100
+
+/** What tells one picture from another: a cover may get a new one, and two may share theirs. */
+const pictureOf = (cover: SceneCover) => cover.thumbUrl ?? cover.id
 
 /** A library that grows an album at a time must not rebuild the renderer each time. */
 const roomFor = (covers: number) => Math.max(1, Math.ceil(covers / 64)) * 64
@@ -331,9 +345,6 @@ const AHEAD = 5
 const IN_REACH = [-3, -2, -1, 1, 2, 3]
 /** how much larger a cover in the hand is */
 const IN_HAND = 0.08
-/** With the sky all around, how much lower the horizon stands on a page, in windows: near it the light runs together
- *  into streaks, and a list is to have the same clear sky behind it as its head */
-const LOW = 0.34
 /** px between the current cover and the words under it, and above it */
 const TITLE_GAP = 6
 const HEADROOM = 24
@@ -341,6 +352,8 @@ const HEADROOM = 24
 const TILT = 1.602
 const EYE = 262
 const FOOT = 2250
+/** how far out on the ground a wall of covers lies before it stands up */
+const LIES = 1100
 const DARK: RGB = [0, 0, 0]
 const rgbOf = ([r, g, b]: RGB) => `rgb(${r} ${g} ${b})`
 const mix3 = (a: RGB, b: RGB, t: number) => a.map((v, i) => lerp(v, b[i], t)) as RGB
@@ -352,10 +365,12 @@ interface View {
   from: [number, number]
   to: [number, number]
   k: number
-  /** 1 above a list, 0 in the song page and wherever nothing stands */
+  /** 1 on a page, 0 in the song page */
   w: number
   /** the same for the ground and the sky: with the sky all around they stay as in the song page */
   far: { k: number; to: [number, number] }
+  /** the same for a wall of covers, which lies back into the ground when the song page opens */
+  wall: { k: number; to: [number, number] }
 }
 
 export interface SceneOptions {
@@ -383,6 +398,8 @@ export class Scene {
   private placed = false
   private tiles = new Float32Array(8)
   private floor = new Floor()
+  /** the pictures that are to lie on the ground; empty: whatever is held */
+  private wanted = new Set<string>()
   /** the floor was drawn in the last frame */
   private floorSeen = false
   private heroes = new Map<string, HeroLayer>()
@@ -406,6 +423,7 @@ export class Scene {
   private width = 1
   private height = 1
   private dpr = 1
+  private glassDpr = 0
   private head = 0
   private mini: Rect = { x: 0, y: 0, width: 48, height: 48 }
   private glassBoxes: GlassBox[] = []
@@ -433,33 +451,39 @@ export class Scene {
   private torch = spring(0, 0.3)
   private dark = spring(0, 1.1)
   private slide = spring(0, 0.55)
+  /** how far the covers were from the current song when a finger took them; null without one */
+  private pushed: number | null = null
   private show = spring(1, 0.6)
   private power = spring(0, 0.5)
   private fade = spring(1, 0.7)
-  private pop = spring(0, 0.22)
   private aside = spring(0, 0.62)
   /** 1 on a page whose songs stand on the ground above their list */
-  private land = spring(0, 0.56)
+  private land = spring(0, 0.4)
+  /** 1 while a page's wall of covers stands, 0 while it lies in the ground: there it comes from, and there it goes */
+  private rise = spring(1, 0.5)
+  /** 1 on every page, 0 where the song page's world is there from the start */
+  private near = 1
   private shelf = new Shelf()
   /** standing covers on their way after a song was moved in the queue, by the song's place in it: `d` counts from the
    *  current song */
-  private moves = new Map<number, { d: number; off: Spring }>()
+  private moves = new Map<number, { d: number; off: Spring; /** seconds until it is dealt from behind the current cover */ wait?: number }>()
+  /** those of the order before, on their way behind the current cover */
+  private gathered: { e: Sleeve; at: Spring }[] = []
   private hands: Hand[] = []
   /** the song page's world as it was drawn last */
   private view: View | null = null
   private place: ShelfPlace = { x: 0, foot: 0, size: 1 }
   /** the place as it is now: it follows the page's softly */
   private stands: ShelfPlace | null = null
-  /** the ground was seen in the frame before */
-  private groundSeen = false
+
   private earth: RGB = landOf(OWN_PALETTE.pal)
   private shelfWanted = false
   /** what the page that is here, or on its way, has below it */
   private coming: Ground = "wall"
-  /** 1 once the ground and its covers have faded where they stood, for a page without them */
-  private veil = spring(0, 0.32)
-  /** the page has the sky alone: covers come up where they stand, the camera does not travel to them */
-  private bare = false
+  /** how much of a wall is in sight */
+  private wallSeen = 0
+  /** when a page's wall began to come up */
+  private wallCame = -Infinity
   /** A cover on its way between its place on a wall and the front of a page's shelf: its middle and size on the wall, in
    *  the window. */
   private flight: { id: string; x: number; y: number; size: number } | null = null
@@ -468,6 +492,8 @@ export class Scene {
   private hoverAt = 0
   /** where the words under the current cover begin, and the lowest line it may stand on, on its way there */
   private titleAt = Infinity
+  /** px that are kept free above it */
+  private above = HEADROOM
   private clear: number | null = null
   /** the song page was opened from the shelf: its covers are the ones that walk */
   /** the song page grows out of the shelf: its whole row of covers, or only the one in front */
@@ -497,6 +523,8 @@ export class Scene {
   private strainedAt = -1e6
   private tickN = 0
   private envWindow = new Uint8Array(64)
+  /** 0..1: how bright the aurora is over the window's width, on its way to what the song says */
+  private heard = new Float32Array(64).fill(0.35)
   private t = 0
   private fly = 0
   private last = 0
@@ -575,9 +603,19 @@ export class Scene {
     this.wake()
   }
 
+  /** The covers that are to lie on the ground, whichever else are held. One that lies there stays when it is held no
+   *  more. */
+  setFloor(covers: SceneCover[]): void {
+    this.wanted = new Set(covers.map(pictureOf))
+  }
+
   /** Where each cover of the mix goes. A cover without a box leaves the wall. */
   setBoxes(boxes: TargetBox[]): void {
-    if (!boxes.length && this.sleeves.some((e) => e.tv)) this.leaveWall()
+    const stood = this.sleeves.some((e) => e.tv)
+    if (!boxes.length && stood) this.leaveWall()
+    if (boxes.length && !stood) this.wallCame = this.host.now()
+    this.rise.t = boxes.length ? 1 : 0
+    this.rise.r = boxes.length ? 0.5 : 0.42
     for (const e of this.sleeves) e.tv = 0
     for (const box of boxes) {
       const e = this.byId.get(box.id)
@@ -597,15 +635,18 @@ export class Scene {
     // the first wall is simply there; later ones move
     if (!this.placed && boxes.length) {
       this.placed = true
+      this.rise.v = 1
       for (const e of this.sleeves) e.v = e.tv
     }
     this.wake()
   }
 
-  setViewport(width: number, height: number, dpr: number): void {
+  /** `glassDpr`: where the glass is drawn with more dots than the picture behind it */
+  setViewport(width: number, height: number, dpr: number, glassDpr = 0): void {
     this.width = width
     this.height = height
     this.dpr = dpr
+    this.glassDpr = glassDpr
     this.wake()
   }
 
@@ -639,6 +680,11 @@ export class Scene {
     else if (this.queue.length !== n || queue.some((s, i) => s.id !== this.queue[i].id)) {
       this.moves.clear()
       this.hands = []
+      this.gathered = []
+      if (!changed && n === this.queue.length) this.dealAnew(queue, index, loop)
+      else if (!changed && !loop && index === this.queue.length - 1 && n > index + 1)
+        // the last song has others after it now
+        this.dealOut(Array.from({ length: Math.min(AHEAD, n - index - 1) }, (_, k) => ({ d: k + 1, i: index + k + 1 })))
     }
     let on = index - this.index
     // the same queue going past an end: carry the carousel on, not back through the whole queue
@@ -666,6 +712,32 @@ export class Scene {
     const on = (((i - from) % n) + n) % n
     if (!loop || n < 2) return i - from
     return on <= AHEAD ? on : n - on <= BEHIND || on > n / 2 ? on - n : on
+  }
+
+  /** The queue is in another order and its song goes on: the covers beside it gather behind it, as a deck, and are dealt
+   *  out again in the new order. */
+  private dealAnew(queue: SceneSong[], index: number, loop: boolean): void {
+    const n = queue.length
+    const around = (from: number) =>
+      Array.from({ length: BEHIND + AHEAD + 1 }, (_, k) => k - BEHIND).flatMap((d) => {
+        const at = from + d
+        return !d || (loop ? Math.abs(d) * 2 > n : at < 0 || at >= n) ? [] : [{ d, i: ((at % n) + n) % n }]
+      })
+    if (this.isSeen()) this.gathered = around(this.index).map(({ d, i }) => ({ e: this.sleeveAt(i), at: { ...spring(0, 0.3), v: d } }))
+    this.dealOut(around(index))
+    this.slide.v += index - this.index
+    this.queue = queue
+    this.index = index
+  }
+
+  private isSeen(): boolean {
+    return this.now.v > 0.02 && !this.reduced && this.mode !== "off"
+  }
+
+  /** These covers come out from behind the current one, the song `i` to the place `d` from it. */
+  private dealOut(places: { d: number; i: number }[]): void {
+    if (!this.isSeen()) return
+    for (const { d, i } of places) this.moves.set(i, { d, off: { ...spring(0, 0.42), v: -d }, wait: 0.12 + 0.035 * Math.abs(d) })
   }
 
   private changePlaces(move: NonNullable<ReturnType<typeof oneMove>>, queue: SceneSong[], index: number, loop: boolean): void {
@@ -763,6 +835,30 @@ export class Scene {
     this.wake()
   }
 
+  /** px from the current cover to the next one, or 0 while nothing is drawn. */
+  stride(): number {
+    const { view } = this
+    return view ? this.spotAt(1, view)[0] - this.spotAt(0, view)[0] : 0
+  }
+
+  /** A finger pushes the standing covers `along` places from where it took them, or the whole page down by a part of
+   *  its way to the bar. */
+  push(along: number, down: number): void {
+    this.pushed ??= this.slide.v - this.index
+    const at = this.index + this.pushed + along
+    Object.assign(this.slide, { v: at, t: at, s: 0 })
+    Object.assign(this.now, { v: 1 - down, t: 1 - down, s: 0 })
+    this.wake()
+  }
+
+  /** It lets go at a speed of so many places a second: the covers return to the current song. */
+  unpush(speed: number): void {
+    this.pushed = null
+    Object.assign(this.slide, { t: this.index, s: speed })
+    this.now.t = 1
+    this.wake()
+  }
+
   setReducedMotion(reduced: boolean): void {
     this.reduced = reduced
     this.wake()
@@ -795,13 +891,9 @@ export class Scene {
   /** The songs of a page that stand above its list, or none. */
   setShelf(songs: ShelfSongs | null, at = 0): void {
     const arrives = this.land.t < 0.5
-    if (songs) {
-      this.coming = "covers"
-      this.veil.t = 0
-    } else if (this.coming === "covers") {
-      // taken away without a word of what comes: as to a wall
-      this.coming = "wall"
-    }
+    // taken away without a word of what comes
+    if (songs) this.coming = "covers"
+    else if (this.coming === "covers") this.coming = "none"
     // nothing of another page is in sight any more: these covers do not turn in, they are there
     if (songs && this.land.v < 0.02) this.shelf.empty()
     if (songs) this.shelf.fill(songs, at)
@@ -837,42 +929,34 @@ export class Scene {
   }
 
   setShelfPlace(place: ShelfPlace): void {
+    // a room of one px is the place nobody has measured yet
+    if (this.place.size <= 1 && !this.place.whole) this.stands = null
     this.place = place
     this.settle()
     this.wake()
   }
 
-  /** Said when a page is asked for, before it is drawn, so that the sky leads the way. Between a page with covers and
-   *  one without, ground and covers fade where they stand; a wall is travelled to and from. */
+  /** Said when a page is asked for, before it is drawn. The ground and the sky are the same on every page: only what
+   *  stands there comes and goes. */
   setGround(ground: Ground): void {
     this.coming = ground
-    this.veil.t = ground === "none" && this.land.v > 0.02 ? 1 : 0
-    if (ground === "wall") this.bare = false
-    else if (ground === "none" && !this.veil.t) this.bare = true
     this.settle()
     this.wake()
   }
 
   /** In a low window a page has no room for covers: then it is a page without them. */
   private settle(): void {
-    // fading where it stands: the camera stays as it is until nothing is left to see
-    if (this.veil.t) return
-    const covers = (this.shelfWanted || this.coming === "covers") && this.place.size >= 1
-    this.land.t = covers ? 1 : 0
-    // a room of one px is the place nobody has measured yet
-    if (!covers || !this.bare || this.place.size <= 1 || this.now.t > 0.5) return
-    this.bare = false
-    this.land.v = 1
-    this.land.s = 0
-    this.veil.v = 1
-    this.stands = null
-    this.shelf.empty()
+    this.land.t = (this.shelfWanted || this.coming === "covers") && this.place.size >= 1 ? 1 : 0
+    // they are out of the way before the next page's words are there
+    this.land.r = this.land.t ? 0.4 : 0.26
   }
 
-  /** Where the words under the current cover begin, in px from the top: the cover stands above them. */
-  setTitleTop(y: number): void {
-    if (y === this.titleAt) return
+  /** Where the words under the current cover begin, in px from the top: the cover stands above them, and below
+   *  whatever takes `above` px at the top. */
+  setTitleTop(y: number, above = HEADROOM): void {
+    if (y === this.titleAt && above === this.above) return
     this.titleAt = y
+    this.above = above
     this.wake()
   }
 
@@ -883,7 +967,7 @@ export class Scene {
   }
 
   private get shelfInSight(): boolean {
-    return this.land.t > 0.5 && !this.veil.t
+    return this.land.t > 0.5
   }
 
   /** The page's place, on its way to where it was last measured. */
@@ -912,12 +996,6 @@ export class Scene {
   /** The current cover makes room at its right, or takes the middle again. */
   setAside(on: boolean): void {
     this.aside.t = on ? 1 : 0
-    this.touch()
-  }
-
-  setPanel(open: boolean): void {
-    if (open && (!this.pop.t || this.pop.v < 0.5)) this.pop.v = Math.min(this.pop.v, 0.4)
-    this.pop.t = open ? 1 : 0
     this.touch()
   }
 
@@ -954,7 +1032,7 @@ export class Scene {
     this.wake()
   }
 
-  /** The page scrolls over the sky: on a plain page the sky gives way to it. */
+  /** The page scrolls over the sky, which gives way to it. */
   rolled(): void {
     this.rolledAt = this.host.now()
   }
@@ -1050,6 +1128,9 @@ export class Scene {
     // a lettered sleeve is no cover: its light is in the room, the controls stay Aurora's own
     const { lit, string } = PLACEHOLDER_PALETTE
     e.palette = palette ?? { ...this.host.palette(thumb), lit, string }
+    e.shown = url
+    const large = this.heroes.get(e.cover.id)
+    if (large) large.tint = e.palette.c1
     if (this.gpu) {
       this.room.thumb(e.i, thumb)
       this.uploaded.push(e)
@@ -1088,6 +1169,8 @@ export class Scene {
     const held = this.heroes.get(cover.id)
     if (held) {
       held.at = this.host.now()
+      // its address is known now: the sleeve shows until the picture is here
+      if (held.lettered && cover.heroUrl) void this.loadHero(cover, held)
       return held.ok ? held.n : -1
     }
     void this.loadHero(cover, this.layerFor(this.heroes, HERO_LAYERS, cover.id))
@@ -1115,29 +1198,46 @@ export class Scene {
     this.wake()
   }
 
-  private async loadHero(cover: SceneCover, layer: HeroLayer): Promise<void> {
+  private async loadHero(cover: SceneCover, layer: HeroLayer, tries = 0): Promise<void> {
     const url = cover.heroUrl
+    layer.lettered = !url
     // always a turn later, even with nothing to load: this is asked for in the middle of a frame
     const image = await (url ? this.host.loadCover(url).catch(() => null) : null)
     // the layer may have gone to another cover in the meantime
-    if (this.heroes.get(cover.id) !== layer) return
+    if (this.heroes.get(cover.id) !== layer || (!url && !layer.lettered)) return
     const picture = this.host.picture(440, image, cover)
     this.room.cover(layer.n, picture)
     layer.tint = (this.byId.get(cover.id)?.palette ?? this.host.palette(picture)).c1
     layer.ok = this.heroNew = true
     this.wake()
+    const same = () => this.heroes.get(cover.id) === layer && cover.heroUrl === url
+    if (url && !image && tries < 2) this.host.later(() => same() && void this.loadHero(cover, layer, tries + 1), AGAIN_MS)
   }
 
   /** Hand the floor the covers there are to lie on the ground. */
   private stockFloor(): void {
     if (!this.gpu) return
     const held = new Map<string, Sleeve>()
-    for (const e of this.sleeves) if (e.ready && e.i < this.room.layers) held.set(`${e.cover.id} ${e.cover.thumbUrl}`, e)
+    for (const e of this.sleeves) if (e.ready && e.i < this.room.layers) held.set(e.shown ?? e.cover.id, e)
+    // with none at all (every picture is loading again) what lies there stays
+    if (!held.size) return
+    // a lettered sleeve that lies there becomes the cover, once that is known
+    let turned = false
+    for (const [picture, e] of held) {
+      const layer = e.shown ? this.floor.swap(e.cover.id, picture) : -1
+      if (layer < 0) continue
+      this.room.floorPicture(layer, e.i)
+      turned = true
+    }
+    if (turned) this.room.floorDone()
+    let there = [...this.wanted].filter((picture) => held.has(picture) || this.floor.has(picture))
+    // a wall may leave no room for them: then what it holds lies on the ground
+    if (there.length < Math.min(FLOOR_AT_LEAST, this.wanted.size || Infinity)) there = [...held.keys()]
     // while pictures are still arriving, wait for a fair mix: a row dealt from the first one or two keeps them for as
-    // long as it is in sight. With none at all (every picture is loading again) what lies there stays
+    // long as it is in sight
     const coming = this.loading > 0 || this.waiting.length > 0
-    if (!held.size || (coming && held.size < Math.min(FLOOR_AT_LEAST, this.sleeves.length))) return
-    const copies = this.floor.offer([...held.keys()], this.floorSeen)
+    if (coming && there.length < Math.min(FLOOR_AT_LEAST, this.sleeves.length)) return
+    const copies = this.floor.offer(there, this.floorSeen)
     for (const { picture, layer } of copies) this.room.floorPicture(layer, held.get(picture)!.i)
     if (copies.length) this.room.floorDone()
   }
@@ -1147,6 +1247,16 @@ export class Scene {
   private sleeveAt(i: number): Sleeve {
     const song = this.queue[i]
     return (song && this.byId.get(song.coverId)) || this.nobody
+  }
+
+  /** With nothing to play, covers as large as in the song page light the sky as a song would. */
+  private get showing(): Sleeve | undefined {
+    return this.place.whole ? this.byId.get(this.shelf.front?.id ?? "") : undefined
+  }
+
+  /** The sky and the ground move on by themselves. */
+  private get alive(): boolean {
+    return this.playing || !!this.showing
   }
 
   /** where a song's light stands: on its cover, or by the player when the cover is off the wall */
@@ -1202,7 +1312,7 @@ export class Scene {
       this.schedule()
       return
     }
-    const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
+    const quiet = this.still && this.alive && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
     // nothing is moving but the light and the ground: every other frame. Not fewer on a fast screen: beside everything
     // else that moves at its rate, sixty a second are seen as a stutter
     if (quiet && !this.due && !this.rested) {
@@ -1215,28 +1325,30 @@ export class Scene {
     const gap = (now - this.last) / 1000 || 0.016
     const dt = Math.min(0.05, gap)
     this.last = now
-    if (!this.skipped && gap < 0.2 && (this.playing || !this.still)) this.pace(gap, now)
+    if (!this.skipped && gap < 0.2 && (this.alive || !this.still)) this.pace(gap, now)
     this.skipped = false
     const off = this.mode === "off"
     const still = this.mode === "calm" || off || this.reduced
     const calmed = this.mode === "calm" || this.reduced
     const pos = this.position()
-    if (!this.playing && !still) this.t += Math.min(gap, 0.2) * 0.5
-    if (this.playing) {
+    const { alive } = this
+    if (!alive && !still) this.t += Math.min(gap, 0.2) * 0.5
+    if (alive) {
       this.t += dt * (off ? 0 : calmed ? 0.45 : 1)
-      this.fly += dt * (still ? 0 : 26 + this.loud * 30) * clamp(Math.max(this.now.v, this.land.v))
+      this.fly += dt * (still ? 0 : 26 + this.loud * 30)
     }
     this.listen(dt, pos, still)
     const idle = this.look.dim && this.playing && this.now.t < 0.5 && this.host.now() - this.idleAt > 4200 && !off
     let moving = this.advance(dt, idle)
     const current = this.sleeveAt(this.index)
+    this.nobody.palette = this.showing?.palette ?? OWN_PALETTE
     const [count, coversMoving] = this.moveCovers(dt, current)
     this.tilesShown = count
     moving = coversMoving || moving
     moving = this.draw(dt, pos, current, count, still, idle, givesWay) || moving
     this.still = !moving
 
-    if ((this.playing && !(off && !moving)) || moving || this.host.now() - this.awake < 400) this.schedule()
+    if ((alive && !(off && !moving)) || moving || this.host.now() - this.awake < 400) this.schedule()
     else if (this.playing || !still) {
       this.host.cancelLater(this.slow)
       this.slow = this.host.later(() => {
@@ -1267,36 +1379,40 @@ export class Scene {
     this.bass = at(this.bass, still ? 0 : e[0] * e[0] * on, 0.03, 0.26)
     this.mid = at(this.mid, e[1] * on, 0.08, 0.3)
     this.treb = at(this.treb, e[2] * on, 0.03, 0.14)
-    this.loud = at(this.loud, (still ? 0.5 : e[3]) * on, 0.35, 0.9)
+    this.loud = at(this.loud, this.showing ? 0.5 : (still ? 0.5 : e[3]) * on, 0.9, 0.9)
   }
 
   /** Move every spring. Returns whether any is still moving. */
   private advance(dt: number, idle: boolean): boolean {
     const off = this.mode === "off"
     this.dark.t = idle ? 0.7 : 0
-    this.power.t = this.playing ? 1 : 0
+    this.power.t = this.alive ? 1 : 0
     this.house.t = this.playing ? 0.5 : 0.62
     this.show.t = off ? 0 : 1
     this.torch.t = this.hoverIn && !off && !idle ? 1 : 0
-    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop, this.aside, this.land, this.veil]
+    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.aside, this.land, this.rise]
     let moving = false
     for (const p of springs) {
-      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop || p === this.aside || p === this.land || p === this.veil)) {
+      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.aside || p === this.land || p === this.rise)) {
         p.v = p.t
         p.s = 0
         continue
       }
-      for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+      moving = step(p, dt) || moving
     }
-    for (const [i, { off }] of this.moves) {
-      if (!(this.reduced || off.v === 0)) for (let k = 0; k < 2; k++) moving = step(off, dt / 2) || moving
+    for (const { at } of this.gathered) step(at, dt)
+    this.gathered = this.gathered.filter(({ at }) => !this.reduced && this.now.v > 0.015 && Math.abs(at.v) > 0.04)
+    if (this.gathered.length) moving = true
+    for (const [i, move] of this.moves) {
+      const { off } = move
+      if (move.wait && !this.reduced && this.now.v > 0.015) {
+        // one whose picture is not here yet stays in the deck
+        if (this.heroes.get(this.sleeveAt(i).cover.id)?.ok || move.wait > dt) move.wait = Math.max(1e-6, move.wait - dt)
+        moving = true
+        if (move.wait > 1e-6 || !this.heroes.get(this.sleeveAt(i).cover.id)?.ok) continue
+      }
+      if (!(this.reduced || off.v === 0)) moving = step(off, dt) || moving
       if (this.reduced || (!off.v && !off.s) || this.mode === "off") this.moves.delete(i)
-    }
-    // nothing of the ground is left to see: now the camera may be where a plain page has it
-    if (this.veil.t && (this.veil.v > 0.997 || this.land.v < 0.02)) {
-      for (const p of [this.veil, this.land]) p.v = p.t = p.s = 0
-      this.bare = true
-      moving = true
     }
     return moving
   }
@@ -1309,17 +1425,17 @@ export class Scene {
     const top = this.scroll - 80
     const bottom = this.scroll + this.height + 80
     const large: Sleeve[] = []
+    this.wallSeen = this.sleeves.reduce((most, e) => Math.max(most, clamp(e.v)), 0)
     // a whole wall goes as fast as a page changes; single covers leave one as softly as they came
     const gone = !this.sleeves.some((e) => e.tv)
-    const [pull, drag] = gone ? [420, 41] : [190, 27.6]
+    const show = glide(gone ? 20.5 : this.host.now() - this.wallCame < 400 ? 25 : 13.8, dt)
+    const raise = glide(20.5, dt, 0.73)
     const draw = (e: Sleeve, glow: number, seed: number) => {
       if (e.z * Math.min(this.dpr || 1, 1.5) > 160) large.push(e)
       this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), this.tileLayer(e, false), glow, seed], n++ * 8)
     }
     for (const e of this.sleeves) {
       const lift = this.press === e ? -0.35 : this.hover === e ? 1 : 0
-      const w = e.k
-      const c = 2 * w
       if (snap) {
         e.x = e.tx
         e.y = e.ty
@@ -1327,21 +1443,24 @@ export class Scene {
         e.v = e.tv
         e.vx = e.vy = e.vz = e.vv = 0
       } else {
-        for (let i = 0; i < 2; i++) {
-          const h = dt / 2
-          if (e.tv) {
-            e.vx += (w * w * (e.tx - e.x) - c * e.vx) * h
-            e.x += e.vx * h
-            e.vy += (w * w * (e.ty - e.y) - c * e.vy) * h
-            e.y += e.vy * h
-            e.vz += (w * w * (e.tz - e.z) - c * e.vz) * h
-            e.z += e.vz * h
-          }
-          e.vv += (pull * (e.tv - e.v) - drag * e.vv) * h
-          e.v += e.vv * h
-          e.vl += (420 * (lift - e.l) - 30 * e.vl) * h
-          e.l += e.vl * h
+        if (e.tv) {
+          const { a, b, c, d } = glide(e.k, dt)
+          const x = e.x - e.tx
+          const y = e.y - e.ty
+          const z = e.z - e.tz
+          e.x = e.tx + a * x + b * e.vx
+          e.y = e.ty + a * y + b * e.vy
+          e.z = e.tz + a * z + b * e.vz
+          e.vx = c * x + d * e.vx
+          e.vy = c * y + d * e.vy
+          e.vz = c * z + d * e.vz
         }
+        const v = e.v - e.tv
+        const l = e.l - lift
+        e.v = e.tv + show.a * v + show.b * e.vv
+        e.vv = show.c * v + show.d * e.vv
+        e.l = lift + raise.a * l + raise.b * e.vl
+        e.vl = raise.c * l + raise.d * e.vl
       }
       if (
         (Math.abs(e.x - e.tx) + Math.abs(e.y - e.ty) + Math.abs(e.z - e.tz) > 0.2 && e.tv) ||
@@ -1377,32 +1496,37 @@ export class Scene {
     const H = this.height
     const F = W * 0.97
     const from: [number, number] = [W / 2, H / 2 + ((Math.sin(TILT) * EYE - Math.cos(TILT) * FOOT) * F) / (FOOT * Math.sin(TILT) + EYE * Math.cos(TILT))]
-    const size = Math.min(H * 0.43, W * 0.32)
-    const place = this.place.whole ? { x: from[0], foot: Math.min(from[1], this.place.foot), size, whole: true } : this.place
-    // not by how high the land is now: one long frame lifts it far
-    if (!this.stands || !this.groundSeen) this.stands = { ...place }
-    this.groundSeen = this.land.v >= 0.02
-    const { stands } = this
+    // on an upright phone the cover takes most of the width
+    const size = Math.min(H * 0.43, W * (W < 600 && H > W ? 0.64 : 0.32))
+    const { whole } = this.place
+    // a low window has no room for covers, but the same ground; so has one that nobody has measured yet
+    const low = { ...this.place, x: this.place.x || from[0], foot: H * 0.24, size: H * 0.18 }
+    const place = whole ? { x: from[0], foot: Math.min(from[1], this.place.foot), size, whole } : this.place.size > 1 ? this.place : low
     const glide = this.reduced ? 1 : 1 - Math.exp(-dt / 0.14)
-    // a room that closes takes its covers away as they stand: a world of no size cannot be drawn
-    if (place.size >= 1) {
-      stands.x = lerp(stands.x, place.x, glide)
-      stands.size = lerp(stands.size, place.size, glide)
-      stands.foot = lerp(stands.foot, place.foot, glide)
+    if (!this.stands) {
+      this.stands = { ...place }
+      this.near = whole ? 0 : 1
     }
+    const { stands } = this
+    stands.left = place.left
+    stands.x = lerp(stands.x, place.x, glide)
+    stands.size = lerp(stands.size, place.size, glide)
+    stands.foot = lerp(stands.foot, place.foot, glide)
+    this.near = lerp(this.near, whole ? 0 : 1, glide)
     // in a low window the words need the room: the song page's world moves up, and is made smaller only if it must be
     const clear = Math.min(from[1], this.titleAt - TITLE_GAP)
     if (this.clear === null || this.now.v < 0.02) this.clear = clear
     this.clear = Math.abs(clear - this.clear) < 0.3 ? clear : lerp(this.clear, clear, glide)
-    const fit = clamp((this.clear - HEADROOM) / size, 0.2, 1)
+    const fit = clamp((this.clear - this.above) / size, 0.2, 1)
     // the room for the words belongs to the song page alone: a wall of covers stays where it is
     const open = smooth(0, 1, this.now.v)
-    const w = smooth(0, 1, this.land.v) * (1 - open)
-    const at = this.standsAt
-    const k = lerp(lerp(1, fit, open), at.size / size, w)
-    const to: [number, number] = [lerp(from[0], at.x, w), lerp(lerp(from[1], this.clear, open), at.foot, w)]
-    const far = this.look.around ? { k: lerp(1, fit, open), to: [from[0], lerp(from[1] + H * LOW, this.clear, open)] as [number, number] } : { k, to }
-    return { size, from, k, to, w: place.whole ? 0 : w, far }
+    const w = 1 - open
+    const page = this.near * w
+    const wall = { k: lerp(1, fit, open), to: [from[0], lerp(from[1], this.clear, open)] as [number, number] }
+    const k = lerp(wall.k, stands.size / size, w)
+    const to: [number, number] = [lerp(from[0], stands.x, w), lerp(wall.to[1], stands.foot, w)]
+    const far = this.look.around ? { k: wall.k, to: wall.to } : { k, to }
+    return { size, from, k, to, w: page, far, wall }
   }
 
   /** a cover on the ground, q places from the middle: its middle and size in the window */
@@ -1431,17 +1555,24 @@ export class Scene {
     const bar = this.mini
     const n = this.queue.length
     const loop = this.loop && n > 1
-    const places: { d: number; i: number; off: number }[] = []
+    const places: { d: number; i: number; off: number; dealt?: boolean }[] = []
     for (let d = AHEAD; d >= -BEHIND; d--) {
       const at = this.index + d
       if (!loop && (at < 0 || at >= n)) continue
       const i = ((at % n) + n) % n
       const move = this.moves.get(i)
-      places.push({ d, i, off: move?.d === d ? move.off.v : 0 })
+      places.push({ d, i, off: move?.d === d ? move.off.v : 0, dealt: move?.d === d && move.wait !== undefined })
     }
     // those on their way to a place out of sight
     for (const [i, { d, off }] of this.moves) if (d < -BEHIND || d > AHEAD) places.push({ d, i, off: off.v })
-    for (const { d, i, off } of places) {
+    for (const { e, at } of this.gathered) {
+      const layer = this.hero(e.cover)
+      if (layer < 0 || e === this.nobody) continue
+      const [x, y, s] = this.spotAt(at.v, view, this.aside.v)
+      const alpha = own * (1 - smooth(4.2, 5.2, Math.abs(at.v))) * (1 - smooth(0, 0.42, this.aside.v))
+      sprites.push(this.sprite(x, y, s * this.inDeck(at.v), alpha, 0, layer, e.palette.c1, still, own, depth(at.v, at.v) + 0.01))
+    }
+    for (const { d, i, off, dealt } of places) {
       const rest = this.index + d - this.slide.v
       const q = rest + off
       if (Math.abs(q) > 5.4) continue
@@ -1450,7 +1581,8 @@ export class Scene {
       const layer = this.hero(e.cover)
       if (layer < 0) continue
       const a = Math.abs(q)
-      const [sx, sy, s] = this.spotAt(q, view, this.aside.v)
+      const [sx, sy, spot] = this.spotAt(q, view, this.aside.v)
+      const s = dealt ? spot * this.inDeck(q) : spot
       const rise =
         d === 0 || this.walks === "row" ? 1 : smooth(0.45 + Math.min(4, Math.abs(d)) * 0.07, 0.85 + Math.min(4, Math.abs(d)) * 0.035, own)
       let x = sx
@@ -1477,14 +1609,20 @@ export class Scene {
         up = clamp(hand.up.v)
         ;[x, y, size, alpha] = [hand.x.v, hand.y.v, hand.size.v * (1 + IN_HAND * up), lerp(alpha, 1, up)]
       }
-      const f = 1 - Math.min(1, a)
+      const f = dealt ? 0 : 1 - Math.min(1, a)
       const cover = this.sprite(x, y, size, alpha, f, layer, e.palette.c1, still, this.walks === "row" || (d === 0 && this.walks) ? 1 : own, depth(q, rest))
       // off the ground, in the light and before all others
       sprites.push(up ? { ...cover, l: lerp(cover.l, 0.96, up), refl: cover.refl * (1 - up), z: lerp(cover.z, -1, up) } : cover)
-      queue.push({ index: i, away: Math.abs(d), x, y, size, alpha, up })
+      // behind the current cover it is nobody's to press
+      queue.push({ index: i, away: Math.abs(d), x, y, size, alpha: dealt ? alpha * smooth(0.7, 1, a) : alpha, up })
     }
     sprites.sort((a, b) => b.z - a.z)
     return { sprites, queue: own > 0.9 ? queue : [], moving }
+  }
+
+  /** Behind the current cover a cover of the deck is as large as one beside it, and so out of sight. */
+  private inDeck(q: number): number {
+    return 0.84 / (1 - 0.16 * Math.min(1, Math.abs(q)))
   }
 
   /** Bring a cover on: in the hand it is where the hand is and as large as its place, let go it goes to that place.
@@ -1495,7 +1633,7 @@ export class Scene {
     let moving = false
     for (const p of [hand.x, hand.y, hand.size, hand.up]) {
       if (this.reduced || this.mode === "off") Object.assign(p, { v: p.t, s: 0 })
-      else for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+      else moving = step(p, dt) || moving
     }
     return moving
   }
@@ -1522,24 +1660,28 @@ export class Scene {
     const shelf: QueueSpot[] = []
     const { flight } = this
     if (flight && Math.abs(this.land.t - this.land.v) < 0.004) this.flight = null
-    const there = smooth(0.4, 0.95, this.land.v) * (1 - clamp(this.veil.v)) * (this.walks === "row" ? Number(own <= 0.015) : 1 - smooth(0, 0.35, own))
+    const come = smooth(0.1, 0.95, this.land.v)
+    const there = come * (this.walks === "row" ? Number(own <= 0.015) : 1 - smooth(0, 0.35, own))
     if (!flight && (there < 0.01 || view.to[1] <= 0)) return { sprites, shelf }
     for (const { song, cover, place, z, alpha } of this.shelf.covers()) {
       const layer = this.hero(cover)
       if (layer < 0) continue
       const a = Math.abs(place)
       let [x, y, size] = this.spotAt(place, view)
+      // up from the ground where they stand, and back into it
+      y += (1 - come) * size * 0.14
       let seen = there * alpha * (1 - smooth(4, 5, a))
       let wide = view.k
+      const over = a < 0.5 && this.flying(cover)
       const tint = this.layerOf(cover).tint
       if (a < 0.5 && this.walks === "front" && own > 0.015) continue // the song page has it now
-      if (a < 0.5 && this.flying(cover)) {
+      if (over) {
         ;[x, y, size] = this.onTheWay()
         wide = size / view.size
         seen = 1
       }
       if (seen < 0.004) continue
-      sprites.push({ ...this.sprite(x, y, size, seen, 1 - Math.min(1, a), layer, tint, still, 1, z), wide })
+      sprites.push({ ...this.sprite(x, y, size, seen, 1 - Math.min(1, a), layer, tint, still, 1, z), wide, over })
       if (seen > 0.5) shelf.push({ index: song, away: a, x, y, size, alpha: seen })
     }
     // a cover that changes is drawn over the one it was: the order of equals stays
@@ -1567,22 +1709,17 @@ export class Scene {
     return this.heroes.get(cover.id)!
   }
 
-  private glass(np: number): GlassPane[] {
+  private glass(): GlassPane[] {
     const own = clamp(this.now.v)
-    const v = clamp(this.pop.v)
     const out: GlassPane[] = []
     for (const g of this.glassBoxes) {
       if (!g.w) continue
       const a =
         g.key === "top"
-          ? 1 - smooth(0, 0.3, np)
+          ? 1 - smooth(0, 0.3, own)
           : g.key === "back"
             ? smooth(0.45, 0.9, own)
-            : g.key === "panel"
-              ? v * (1 - smooth(0, 0.3, np))
-              : g.key === "side"
-                ? 1 - smooth(0, 0.3, own)
-                : 1
+            : 1
       if (a > 0.01) {
         out.push({ x: g.x, y: g.y, w: g.w, h: g.h, ...bend(g.r, { width: g.w, height: g.h }), frost: g.frost, a })
       }
@@ -1602,14 +1739,7 @@ export class Scene {
   ): boolean {
     const W = this.width
     const H = this.height
-    const np = clamp(Math.max(this.now.v, this.land.v), 0, 1.02)
     const own = clamp(this.now.v, 0, 1.02)
-    // how much of the ground has faded away, and how much is left of it for the light
-    const gone = clamp(this.veil.v) * (1 - smooth(0, 0.35, own))
-    const lit = np * (1 - gone)
-    // the land under a list goes last and comes first, or the whole ground would shine through it on the way
-    const floorLeft = 1 - smooth(0, 0.6, gone)
-    const landLeft = 1 - smooth(0.4, 1, gone)
     const view = (this.view = this.look3d(dt))
     const [k0, k1] = this.keys
     const song = this.queue[this.index]
@@ -1644,25 +1774,31 @@ export class Scene {
       moving = true
     }
     const amp = (0.3 + this.loud * 0.34 + this.bass * 0.95) * lerp(0.35, 1, this.power.v) * this.show.v
+    const dk = this.dark.v
 
-    // camera
+    // The camera and its light: over the ground on every page (1). A wall is looked at from straight above (0) and lies
+    // back into the ground as the song page opens
     const F = W * 0.97
-    const th = np * TILT
-    const height = lerp(F, EYE, smooth(0, 1, np))
-    const C = [0, -np * 60, height]
     const O: [number, number] = [W / 2, this.scroll + H / 2]
-    const keyP = [k0.p, k1.p].map((p) => [p[0], p[1]])
-    if (np > 0.02) {
-      const g = smooth(0.1, 0.8, np)
-      for (const p of keyP) {
-        p[0] = lerp(p[0], O[0], g)
-        p[1] = lerp(p[1], O[1] - FOOT + 60, g)
-        p[0] -= (g * this.aside.v * W * 0.2 * FOOT) / F
+    const from = (lit: number, { k, to }: View["far"], away = 0) => {
+      const g = smooth(0.1, 0.8, lit)
+      const lamp = (p: [number, number]) => [lerp(p[0], O[0], g) - (g * this.aside.v * W * 0.2 * FOOT) / F, lerp(p[1], O[1] - FOOT + 60, g)]
+      return {
+        uAmb: lerp(this.house.v, 0.13, dk) * lerp(1, 0.1, lit),
+        uAur: Math.max(0, (lerp(0.42, 1.05, dk) * (1 - lit) + 0.62 * lit) * lerp(0.45, 1, this.power.v) * this.look.brightness * this.show.v),
+        uTorch: this.torch.v * (1 - lit),
+        uR: lerp(lerp(215, 330, dk), 760, lit),
+        uKeyP: [...lamp(k0.p), ...lamp(k1.p)],
+        uKeyI: [k0.i, k1.i].map((i) => i * amp * lerp(0.95, 0.72, lit)),
+        uC: [0, -lit * 60 - away, lerp(F, EYE, smooth(0, 1, lit))],
+        uTh: lit * TILT,
+        uView: [k, to[0] - W / 2 - (view.from[0] - W / 2) * k, H / 2 - to[1] - (H / 2 - view.from[1]) * k],
       }
     }
-    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) * floorLeft : 0
+    const lies = Math.max(own, 1 - this.rise.v)
+    const fieldFade = this.look.floor ? 1 : 0
     for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
-    this.floorSeen = fieldFade > 0.003 && this.floor.filled
+    this.floorSeen = fieldFade > 0 && this.floor.filled
 
     // its large picture is fetched when a song starts, not when the page opens
     if (song && current !== this.nobody && this.gpu) this.hero(current.cover)
@@ -1675,43 +1811,38 @@ export class Scene {
     sprites.unshift(...above.sprites)
     {
       const c = song ? this.calmOf(song) : null
+      // a new place in the song, or a new song, is taken up slowly: at once, the whole sky would flash
+      const nearer = 1 - Math.exp(-dt / 0.7)
       for (let i = 0; i < 64; i++) {
         const heard = still || !c ? 0.55 : calmAt(c, pos + (i / 63 - 0.5) * 16)
-        this.envWindow[i] = 255 * lerp(0.35, heard, this.power.v)
+        this.heard[i] = still ? heard : lerp(this.heard[i], heard, nearer)
+        this.envWindow[i] = 255 * lerp(0.35, this.heard[i], this.power.v)
       }
     }
-    const dk = this.dark.v
-    const amb = lerp(this.house.v, 0.13, dk) * lerp(1, 0.1, lit)
-    const aur = (lerp(0.42, 1.05, dk) * (1 - lit) + 0.62 * lit) * lerp(0.45, 1, this.power.v) * this.look.brightness
     const lum = lerp(0.35, 1, this.power.v) * this.show.v
-    const open = smooth(0.08, 0.72, np)
     // how much of the window is a page: below its covers lies the land its list stands on
     const { around } = this.look
-    const page = around ? 0 : view.w * (1 - gone)
+    const page = around ? 0 : view.w
     const { far } = view
     const at = this.standsAt
     const ground = (at.size * GROUND) / STANDS
-    const shore = { x: at.left ?? 0, y: at.foot + ground, a: view.w * landLeft }
+    const shore = { x: at.left ?? 0, y: at.foot + ground, a: view.w }
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
     const hor = H - ((level - view.from[1]) * far.k + far.to[1])
-    // a page without covers has the clear sky: in place of a ground that fades the sky opens down to its own horizon, and
-    // on the way to a wall the horizon travels with the ground
-    const clear = around ? 1 : Math.max(gone, 1 - open)
-    const horizon = lerp(hor, H - level, around ? 0 : gone)
-    // a lower horizon has the more sky above it, not another part of it
-    const taller = around ? (H - hor) / (H - hor - H * LOW * (1 - smooth(0, 1, this.now.v))) : 1
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
           (0.075 + 0.045 * this.loud) *
           lum *
           this.look.brightness *
-          (around ? 1 : smooth(0.3, 0.9, np)) *
           (1 - 0.5 * page) +
         0.006,
     )
 
-    this.room.size(W, H, Math.round(Math.min(this.dpr || 1, 1.5) * this.q * 20) / 20)
+    // a page on a phone is small, and its covers are looked at from close by
+    const most = this.glassDpr ? this.dpr : 1.5
+    const fine = Math.round(Math.min(this.dpr || 1, most) * this.q * 20) / 20
+    this.room.size(W, H, fine, this.q < 0.8 ? fine : Math.max(fine, this.glassDpr))
     if (this.heroNew) {
       this.room.coversDone()
       this.heroNew = false
@@ -1731,44 +1862,31 @@ export class Scene {
     this.room.draw({
       u: {
         uT: this.t,
-        uAmb: amb,
-        uAur: Math.max(0, aur * lerp(0, 1, this.show.v)),
-        uTorch: this.torch.v * (1 - lit),
+        ...from(1, far),
         uBass: this.bass,
         uLoud: this.loud,
         uRing: this.ring,
         uPulse: [pulse.gain, pulse.width, pulse.decay],
-        uR: lerp(lerp(215, 330, dk), 760, lit),
         uCur: [this.cursor[0], this.cursor[1] + this.scroll],
         uRingP: this.ringP,
-        uKeyP: [...keyP[0], ...keyP[1]],
         uKeyC: [...k0.c, ...k1.c],
         uPal: this.pal.flat(),
         uHor: hz,
-        uKeyI: [k0.i * amp * lerp(0.95, 0.72, lit), k1.i * amp * lerp(0.95, 0.72, lit)],
-        uClear: clear,
-        uHeld: around ? Math.max(gone, 1 - smooth(0, 0.6, np)) : 1,
-        uC: C,
-        uTh: th,
+        uClear: around ? 1 : 0,
         uF: F,
         uO: O,
-        uNP: np,
         uStars: 0.8,
         uSheer: around ? 1 : 0,
-        // the horizon's haze on the ground comes in with the tilt: on a flat page it would stand there as bands
-        uHaze: smooth(0.02, 0.3, np),
         uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.look.brightness,
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
-        uView: [far.k, far.to[0] - W / 2 - (view.from[0] - W / 2) * far.k, H / 2 - far.to[1] - (H / 2 - view.from[1]) * far.k],
-        uEnd: H * 3,
       },
+      wall: from(lies, view.wall, LIES * lies),
       shore: [shore.y - ground * 0.45, shore.y, around ? 0 : shore.a],
       around,
       aurora: this.look.aurora,
-      plain: gone,
       skyLight: 0.62 * lerp(0.45, 1, this.power.v) * this.look.brightness * this.show.v,
-      list: [at.foot, shore.y, around ? view.w * (1 - gone) : 0, this.place.left ?? 0],
+      list: [at.foot, shore.y, around ? view.w : 0, at.left ?? 0],
       land: this.earth.map((v) => (v / 255) ** 2.2) as RGB,
       // drawn seldom where a scrolling page needs the time
       sky: givesWay ? !(this.tickN++ & 7) : !this.playing || !(this.tickN++ & 1),
@@ -1777,16 +1895,18 @@ export class Scene {
       count,
       tilt: this.tilt,
       beat: still || !this.look.bass ? 0 : this.bass,
-      wallFade: 1 - smooth(0.12, 0.62, np),
+      wallFade: (1 - smooth(0.12, 0.62, own)) * smooth(0, 0.4, this.rise.v),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
-      rim: [horizon, lerp(0.62, 0.62 * Math.sqrt(view.k), page) * taller],
+      rim: [hor, lerp(0.62, 0.62 * Math.sqrt(view.k), page)],
       sprites,
-      glass: this.glass(np),
+      glass: this.glass(),
+      lens: this.glassDpr ? PHONE_LENS : LENS,
       hor,
       head: this.head,
-      bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, lit * (1 - 0.4 * page))) * this.show.v,
-      thr: lerp(0.4, 0.24, Math.max(lit, dk * 0.55)),
+      bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, 1 - 0.4 * page)) * this.show.v,
+      // a wall's bright pictures do not glow
+      thr: lerp(0.24, lerp(0.4, 0.24, dk * 0.55), this.wallSeen * (1 - own)),
       tint,
     })
 
@@ -1801,7 +1921,6 @@ export class Scene {
       shelf: own < 0.1 ? above.shelf : [],
       land: rgbOf(this.earth),
       shore,
-      pop: clamp(this.pop.v),
       aside: clamp(this.aside.v),
     })
     return moving

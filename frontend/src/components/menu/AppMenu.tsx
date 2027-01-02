@@ -2,29 +2,25 @@
    focus back when it closes. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import { ChevronRight, ListEnd, ListPlus, ListStart, ListMusic, Play, Tag, type LucideIcon } from "lucide-react"
+import { ChevronLeft, ChevronRight } from "lucide-react"
+import { onNewSize, usePhone } from "@/lib/phone"
 import { useSongStore } from "@/stores/songStore"
 import { run } from "./actions"
+import { ICONS } from "./icons"
 import { headingFor, itemsFor } from "./items"
+import { CROSSES, onTheWay, OPENS } from "./hover"
 import { place, step } from "./keys"
 import { MenuDialogs } from "./MenuDialogs"
+import { MenuHead } from "./MenuHead"
+import { sheetDrag } from "./sheetDrag"
 import { PlaylistList, TagList } from "./Submenus"
-import { closeMenu, useMenu, type OpenMenu } from "./store"
-import type { Item, ItemId } from "./types"
+import { closeMenu, useMenu, type OpenMenu } from "@/stores/menuStore"
+import type { Item, ItemId } from "@/lib/menuTarget"
 import "./menu.css"
 
-const ICONS: Partial<Record<ItemId, LucideIcon>> = {
-  play: Play,
-  next: ListStart,
-  queue: ListEnd,
-  playlists: ListMusic,
-  tags: Tag,
-}
-
-/** how long a submenu stays when the pointer crosses to another entry, on its way to it */
-const LINGER = 200
-
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight })
+
+const NAMES: Partial<Record<ItemId, string>> = { playlists: "Add to playlist", tags: "Tags" }
 
 const entries = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("[data-item]")]
 
@@ -43,11 +39,19 @@ function Menu({ menu }: { menu: OpenMenu }) {
   const root = useRef<HTMLDivElement>(null)
   const side = useRef<HTMLDivElement>(null)
   const triggers = useRef(new Map<ItemId, HTMLButtonElement>())
-  const linger = useRef<ReturnType<typeof setTimeout>>(undefined)
+  /** what the pointer does once it has rested, or had its time to cross */
+  const soon = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const under = useRef<ItemId>(undefined)
+  /** where and when the pointer was last on an entry with a list */
+  const left = useRef({ x: 0, y: 0, at: -CROSSES })
   const [sub, setSub] = useState<ItemId | null>(null)
   const { target } = menu
   const groups = itemsFor(target)
-  const heading = headingFor(target)
+  const phone = usePhone()
+  const { songs, light } = useMenu((s) => s.look)
+  const lit = light ? ({ "--edge": light } as React.CSSProperties) : undefined
+  // on a phone the list takes the menu's place
+  const covered = !!sub && !!phone
 
   useLayoutEffect(() => {
     const el = root.current!
@@ -79,13 +83,18 @@ function Menu({ menu }: { menu: OpenMenu }) {
     placeSide()
     const observer = new ResizeObserver(placeSide)
     observer.observe(side.current)
-    return () => observer.disconnect()
+    // a keyboard on the screen makes the window lower
+    window.addEventListener("resize", placeSide)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", placeSide)
+    }
   }, [placeSide])
 
-  useEffect(() => () => clearTimeout(linger.current), [])
+  useEffect(() => () => clearTimeout(soon.current), [])
 
   const openSub = (id: ItemId | null) => {
-    clearTimeout(linger.current)
+    clearTimeout(soon.current)
     setSub(id)
   }
 
@@ -95,25 +104,48 @@ function Menu({ menu }: { menu: OpenMenu }) {
     trigger?.focus({ preventScroll: true })
   }
 
-  const hover = (item: Item, button: HTMLButtonElement) => {
-    clearTimeout(linger.current)
-    if (item.submenu) {
-      if (sub !== item.id) setSub(item.id)
+  const hover = (item: Item, event: React.PointerEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget
+    const at = { x: event.clientX, y: event.clientY }
+    const came = under.current !== item.id
+    under.current = item.id
+    const since = event.timeStamp - left.current.at
+    const from = left.current
+    if (item.submenu && (!sub || sub === item.id)) left.current = { ...at, at: event.timeStamp }
+    if (sub === item.id) return clearTimeout(soon.current)
+    if (sub) {
+      const go = () => {
+        openSub(item.submenu ? item.id : null)
+        if (!item.submenu) button.focus({ preventScroll: true })
+      }
+      clearTimeout(soon.current)
+      if (since < CROSSES && side.current && onTheWay(from, at, side.current.getBoundingClientRect())) soon.current = setTimeout(go, CROSSES - since)
+      else go()
       return
     }
-    if (!sub) button.focus({ preventScroll: true })
-    else {
-      linger.current = setTimeout(() => {
-        setSub(null)
-        button.focus({ preventScroll: true })
-      }, LINGER)
-    }
+    if (document.activeElement !== button) button.focus({ preventScroll: true })
+    if (!came) return
+    clearTimeout(soon.current)
+    if (item.submenu) soon.current = setTimeout(() => setSub(item.id), OPENS)
   }
 
-  const onKeyDown = (event: React.KeyboardEvent) => {
+  /** In the list beside, the pointer takes over from the arrows, but leaves the field what is typed. */
+  const hoverBeside = (event: React.PointerEvent) => {
+    const entry = (event.target as Element).closest<HTMLElement>(".menu-item")
+    const on = document.activeElement as HTMLElement | null
+    if (entry && on !== entry && on?.classList.contains("menu-item")) entry.focus({ preventScroll: true })
+  }
+
+  /** One entry is lit: the pointer's, or the arrows' while a pointer lies still on another. */
+  const byKeys = (event: React.SyntheticEvent<HTMLElement>, keys: boolean) => event.currentTarget.toggleAttribute("data-keys", keys)
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    byKeys(event, true)
     // the menu's keys are no shortcuts of the player
     event.stopPropagation()
-    const on = (document.activeElement as HTMLElement | null)?.dataset.item as ItemId | undefined
+    const focus = document.activeElement as HTMLElement | null
+    const on = focus?.dataset.item as ItemId | undefined
+    const tiles = focus?.closest(".app-menu-tiles")
     if (event.key === "Escape" || event.key === "Tab") {
       event.preventDefault()
       closeMenu()
@@ -121,10 +153,18 @@ function Menu({ menu }: { menu: OpenMenu }) {
       event.preventDefault()
       if (sub === on) side.current?.querySelector("input")?.focus()
       else openSub(on)
+    } else if (tiles && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+      event.preventDefault()
+      const beside = event.key === "ArrowRight" ? focus!.nextElementSibling : focus!.previousElementSibling
+      ;(beside as HTMLElement | null)?.focus()
+    } else if (tiles && event.key === "ArrowDown") {
+      event.preventDefault()
+      entries(root.current!).find((el) => !tiles.contains(el))?.focus()
     } else move(root.current!, event)
   }
 
-  const onSideKeyDown = (event: React.KeyboardEvent) => {
+  const onSideKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    byKeys(event, true)
     event.stopPropagation()
     const field = side.current!.querySelector("input")!
     const inField = document.activeElement === field
@@ -147,16 +187,24 @@ function Menu({ menu }: { menu: OpenMenu }) {
       <div
         ref={root}
         role="menu"
-        aria-label={heading ?? "Actions"}
+        aria-label={headingFor(target) ?? "Actions"}
         tabIndex={-1}
         className="menu app-menu"
+        data-under={covered || undefined}
+        style={lit}
         onKeyDown={onKeyDown}
+        onPointerMove={(e) => byKeys(e, false)}
+        onPointerLeave={() => (under.current = undefined)}
         onContextMenu={(e) => e.preventDefault()}
       >
-        {heading && <p className="app-menu-heading">{heading}</p>}
+        {target.kind !== "setting" && (
+          <div className="app-menu-top" onPointerDown={phone ? sheetDrag : undefined}>
+            <MenuHead target={target} songs={songs} />
+          </div>
+        )}
         {groups.map((group, n) => (
-          <div key={group[0].id} role="group">
-            {(n > 0 || heading) && <div role="separator" className="app-menu-line" />}
+          <div key={group[0].id} role="group" className={group[0].id === "play" ? "app-menu-tiles" : undefined}>
+            {n > 0 && groups[n - 1][0].id !== "play" && <div role="separator" className="app-menu-line" />}
             {group.map((item) => {
               const Icon = ICONS[item.id]
               return (
@@ -173,13 +221,13 @@ function Menu({ menu }: { menu: OpenMenu }) {
                   aria-haspopup={item.submenu ? "menu" : undefined}
                   aria-expanded={item.submenu ? sub === item.id : undefined}
                   className="menu-item"
-                  onPointerMove={(e) => e.pointerType !== "touch" && hover(item, e.currentTarget)}
+                  onPointerMove={(e) => e.pointerType !== "touch" && hover(item, e)}
                   onClick={() => (item.submenu ? openSub(item.id) : run(item.id, target))}
                 >
                   <span className="app-menu-icon" aria-hidden="true">
-                    {Icon && <Icon size={16} strokeWidth={1.75} />}
+                    <Icon size={16} strokeWidth={1.75} fill={item.id === "play" ? "currentColor" : "none"} />
                   </span>
-                  {item.label}
+                  <span className="app-menu-word">{item.label}</span>
                   {item.submenu && <ChevronRight className="app-menu-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />}
                 </button>
               )
@@ -192,13 +240,26 @@ function Menu({ menu }: { menu: OpenMenu }) {
           key={sub}
           ref={side}
           role="menu"
-          aria-label={sub === "tags" ? "Tags" : "Add to playlist"}
+          aria-label={NAMES[sub]}
           className="menu app-menu app-menu-side"
+          style={lit}
           onKeyDown={onSideKeyDown}
-          onPointerEnter={() => clearTimeout(linger.current)}
+          onPointerEnter={() => clearTimeout(soon.current)}
+          onPointerMove={(e) => {
+            byKeys(e, false)
+            if (e.pointerType !== "touch") hoverBeside(e)
+          }}
           onContextMenu={(e) => e.preventDefault()}
         >
-          {sub === "tags" ? <TagList target={target} /> : <PlaylistList target={target} icon={ListPlus} />}
+          {phone && (
+            <div className="app-menu-top" onPointerDown={sheetDrag}>
+              <button type="button" className="app-menu-back" aria-label="Back to the menu" onClick={closeSub}>
+                <ChevronLeft size={22} strokeWidth={1.75} aria-hidden="true" />
+                {NAMES[sub]}
+              </button>
+            </div>
+          )}
+          {sub === "tags" ? <TagList target={target} /> : <PlaylistList target={target} />}
         </div>
       )}
     </>
@@ -222,7 +283,6 @@ export function AppMenu() {
   useEffect(() => closeMenu(false), [view])
   useEffect(() => {
     if (!menu) return
-    const gone = () => closeMenu()
     // should the focus have left the menu, Escape still closes it and nothing else
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || (e.target as Element).closest?.(".app-menu")) return
@@ -230,10 +290,10 @@ export function AppMenu() {
       e.stopPropagation()
       closeMenu()
     }
-    window.addEventListener("resize", gone)
+    const stop = onNewSize(() => closeMenu())
     window.addEventListener("keydown", escape, { capture: true })
     return () => {
-      window.removeEventListener("resize", gone)
+      stop()
       window.removeEventListener("keydown", escape, { capture: true })
     }
   }, [menu])

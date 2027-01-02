@@ -5,10 +5,8 @@
   align-items: start;
   padding: 32px 32px 96px;
 }
-.set-search {
-  height: 42px;
-  margin: 0 -16px;
-}
+.set-top { display: flex; align-items: center; gap: 12px; margin: 0 -16px; }
+.set-search { flex: 1; min-width: 0; height: 42px; }
 .set-search kbd {
   flex: none;
   font: 500 12px/20px var(--font-sans, inherit);
@@ -175,7 +173,7 @@
 
 /* ---------- the light show: three small skies ---------- */
 .skies { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.sky { position: relative; display: grid; cursor: pointer; }
+.sky { position: relative; display: grid; align-content: start; cursor: pointer; }
 .sky-picture {
   position: relative;
   display: block;
@@ -245,7 +243,7 @@
 
 @media (max-width: 1080px) {
   .settings { grid-template-columns: minmax(0, 720px); padding: 24px 24px 96px; }
-  .set-search { margin: 16px 0 0; }
+  .set-top { margin: 16px 0 0; }
   .set-groups { position: static; display: flex; overflow-x: auto; margin: 14px -8px 0; scrollbar-width: none; }
   .set-groups button { flex: none; }
   .set-column { margin-top: 20px; }
@@ -253,7 +251,10 @@
 @media (max-width: 640px) {
   .set-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .set-row[data-press] { grid-template-columns: minmax(0, 1fr) auto; }
+  /* a switch keeps its place at the right of its name */
+  .set-row:has(> .set-side > .switch) { grid-template-columns: minmax(0, 1fr) auto; }
   .set-side { justify-content: flex-start; }
+  .set-side:empty { display: none; }
   .skies { gap: 10px; }
   .curves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

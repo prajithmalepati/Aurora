@@ -1,28 +1,22 @@
 /* Where each target's songs come from. */
 import { api } from "@/lib/api"
 import { fetchAlbum } from "@/components/albums/fetchAlbum"
+import { isGuest } from "@/lib/guestSongs"
+import { byIds } from "@/lib/songsByIds"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
-import { sourceOf } from "@/lib/songSource"
+import { canAsk, sourceOf } from "@/lib/songSource"
+import { useAddonStore } from "@/stores/addonStore"
+import { readySource } from "@/stores/youtubeStore"
 import { keepingOf } from "@/stores/keptStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
+import { artistKeys } from "@/lib/artists"
 import { loadIndex } from "@/mix/index"
 import type { ApiResponse, Playlist, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
-import type { About, Music, Target } from "./types"
+import type { About, Music, Target } from "@/lib/menuTarget"
 
-const BATCH = 5000
 /** For lists that are shown and played whole. */
 export const ALL_SONGS = "100000"
-
-/** The songs with these ids as the server has them now, in this order. */
-export async function byIds(ids: number[]): Promise<Song[]> {
-  const found = new Map<number, Song>()
-  for (let i = 0; i < ids.length; i += BATCH) {
-    const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(i, i + BATCH) })
-    for (const song of res.data) found.set(song.id, song)
-  }
-  return ids.flatMap((id) => found.get(id) ?? [])
-}
 
 const known = (songs: Song[], playlistId?: number): Music => ({
   known: songs,
@@ -40,6 +34,8 @@ const about = (song: Song): About => ({
   albumBy: song.album_artist || song.artist,
   local: !!song.file_path && sourceOf(song.source).kind === "file",
   server: served(song),
+  similar: !isGuest(song) || readySource() !== null,
+  ...(isGuest(song) ? { guest: true } : canAsk(song.source, useAddonStore.getState().addons) && { online: true }),
 })
 
 type SongsExtra = Partial<Omit<Extract<Target, { kind: "songs" }>, "kind" | "music" | "count">>
@@ -86,10 +82,13 @@ export function folderTarget(path: string, recursive = true): Target {
   return { kind: "folder", path, music: { ...lazy(load), from: { kind: "folder", path } } }
 }
 
-export function playlistTarget({ id, name, song_count, waiting_count }: Pick<Playlist, "id" | "name" | "song_count" | "waiting_count">): Target {
+type Counted = Pick<Playlist, "id" | "name" | "song_count" | "waiting_count" | "sought_count">
+
+export function playlistTarget({ id, name, song_count, waiting_count = 0, sought_count = 0 }: Counted): Target {
   const load = async () => buildPlaylistQueue((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data.songs)
   return {
-    kind: "playlist", id, name, count: song_count, missing: waiting_count, music: lazy(load, id),
+    kind: "playlist", id, name, count: song_count, missing: waiting_count + sought_count, online: sought_count > 0,
+    music: lazy(load, id),
     keep: keepingOf({ playlist: id }),
   }
 }
@@ -99,14 +98,14 @@ export function smartTarget(sp: SmartPlaylistDefinition): Target {
   return { kind: "smart", sp, music: { ...lazy(load, sp.id), from: { kind: "smart", id: sp.id } } }
 }
 
-/** The songs that have one value of the library index. */
+/** The songs that have one of these values of the library index. */
 async function withValue(group: "tag" | "artist", matches: (value: { value: string; label: string }) => boolean) {
   const index = await loadIndex()
   const { values, offsets, codes } = index.facets[group]
-  const code = values.findIndex(matches)
+  const wanted = new Set(values.flatMap((value, code) => (matches(value) ? [code] : [])))
   const ids: number[] = []
-  for (let song = 0; code >= 0 && song < index.size; song++) {
-    for (let at = offsets[song]; at < offsets[song + 1]; at++) if (codes[at] === code) ids.push(index.id[song])
+  for (let song = 0; wanted.size && song < index.size; song++) {
+    if (codes.subarray(offsets[song], offsets[song + 1]).some((code) => wanted.has(code))) ids.push(index.id[song])
   }
   return byIds(ids)
 }
@@ -117,5 +116,6 @@ export function tagTarget(name: string): Target {
 
 export function artistTarget(name: string): Target | null {
   if (!name || name === "Various Artists") return null
-  return { kind: "artist", name, music: lazy(() => withValue("artist", (v) => v.value === name.toLowerCase())) }
+  const keys = artistKeys(name)
+  return { kind: "artist", name, music: lazy(() => withValue("artist", (v) => keys.includes(v.value))) }
 }

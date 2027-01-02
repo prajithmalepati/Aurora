@@ -1,0 +1,15 @@
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+    # A client made anywhere else goes around the listener's proxy, or takes a request to this computer into the system's.
+    { path = "reqwest::Client::new", reason = "use own_server() for the server of this app; the internet is asked by the server" },
+    { path = "reqwest::Client::builder", reason = "use own_server() for the server of this app; the internet is asked by the server" },
+    { path = "reqwest::ClientBuilder::new", reason = "use own_server() for the server of this app; the internet is asked by the server" },
+    { path = "reqwest::get", reason = "use own_server() for the server of this app; the internet is asked by the server" },
+    { path = "reqwest::blocking::Client::new", reason = "use own_server() for the server of this app; the internet is asked by the server" },
+    { path = "reqwest::blocking::Client::builder", reason = "use own_server() for the server of this app; the internet is asked by the server" },
+    { path = "reqwest::blocking::ClientBuilder::new", reason = "use own_server() for the server of this app; the internet is asked by the server" },
+    { path = "reqwest::blocking::get", reason = "use own_server() for the server of this app; the internet is asked by the server" },
+    # Other threads may be reading the environment.
+    { path = "std::env::set_var", reason = "hand the value over: Command::env, or an argument" },
+]

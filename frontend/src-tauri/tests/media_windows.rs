@@ -1,7 +1,7 @@
 //! What the shell tells Windows about a song is read back the way the volume flyout reads it. The two files are taken in
 //! by themselves: a test program that holds all of Tauri does not start on Windows without the app's manifest.
 #![cfg(windows)]
-#![allow(dead_code)]
+#![allow(dead_code, reason = "the two files are taken in whole")]
 
 #[path = "../src/media/playing.rs"]
 mod playing;
@@ -47,6 +47,7 @@ fn eventually(what: &str, mut is: impl FnMut() -> Result<bool>) {
 #[test]
 fn windows_shows_the_song_while_it_is_shown_and_hands_on_the_buttons() {
     smtc::name_program(PROGRAM);
+    // SAFETY: the class and the name are fixed strings, and nothing else is pointed to.
     let window = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),

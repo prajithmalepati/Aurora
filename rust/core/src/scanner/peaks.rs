@@ -1,10 +1,16 @@
-//! Waveform peak extraction — ported from Python `extract_peaks`.
+//! Waveform peak extraction.
 //!
 //! Decodes via symphonia, mixes to mono and keeps the max amplitude per bin, all
 //! as the file is read, so memory does not grow with its length.
 //! Returns 1000 bins of f32 in [0, 1], or None on failure.
 
 use std::path::Path;
+
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::errors::Error;
+use symphonia::core::io::MediaSource;
+
+use super::open::open;
 
 /// Blocks kept per output bin. The length is not known up front, so a bin's
 /// edge may be off by one block: under 2% of the bin, and exact for short files.
@@ -104,45 +110,10 @@ fn mix(interleaved: &[f32], channels: usize, mono: &mut Vec<f32>) {
     }
 }
 
-/// Decode a file packet by packet, mix each frame to mono and feed `out`.
-/// Returns None when the file cannot be opened or decoded at all.
-fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
-    use symphonia::core::audio::SampleBuffer;
-    use symphonia::core::codecs::DecoderOptions;
-    use symphonia::core::formats::FormatOptions;
-    use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::meta::MetadataOptions;
-    use symphonia::core::probe::Hint;
-
-    let file = std::fs::File::open(path).ok()?;
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?;
-
-    let mut format = probed.format;
-    let track = format.default_track()?;
-    let track_id = track.id;
-    let codec_params = &track.codec_params;
-    if !crate::scanner::audio_guard::header_ok(codec_params) {
-        return None;
-    }
-
-    let mut decoder = symphonia::default::get_codecs()
-        .make(codec_params, &DecoderOptions::default())
-        .ok()?;
-
+/// Decode a song packet by packet, mix each frame to mono and feed `out`.
+/// Returns None when it cannot be opened or decoded at all.
+fn decode_into(sound: Box<dyn MediaSource>, ending: Option<&str>, out: &mut Envelope) -> Option<()> {
+    let (mut format, mut decoder, track_id) = open(sound, ending)?;
     let mut mono = Vec::new();
     let mut interleaved: Option<SampleBuffer<f32>> = None;
 
@@ -165,7 +136,7 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
                 mix(buffer.samples(), channels, &mut mono);
                 out.extend(&mono);
             }
-            Err(symphonia::core::errors::Error::IoError(_)) => break,
+            Err(Error::IoError(_)) => break,
             Err(_) => continue,
         }
     }
@@ -177,25 +148,18 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
 ///
 /// Mixes to mono, computes `num_bins` bins of max-amplitude.
 /// Returns `None` on failure / empty / unreadable.
-///
-/// Parity: structural — exactly 1000 bins, all in [0,1], None on bad input.
-/// Per-bin values will differ from Python (symphonia ≠ miniaudio resampler).
 pub fn extract_peaks(file_path: &str, num_bins: usize) -> Option<Vec<f32>> {
     let path = Path::new(file_path);
-
-    // Pre-validate: can we read the file at all?
-    if !path.exists() {
-        return None;
-    }
-
-    let mut envelope = Envelope::new(num_bins);
-    decode_into(path, &mut envelope)?;
-    envelope.bins(num_bins)
+    let file = std::fs::File::open(path).ok()?;
+    peaks_of(Box::new(file), path.extension().and_then(|e| e.to_str()), num_bins)
 }
 
-// ===========================================================================
-// Tests — T2 structural (ported from Python test_scanner_peaks.py)
-// ===========================================================================
+/// As [`extract_peaks`], of a song in memory.
+pub(super) fn peaks_of(sound: Box<dyn MediaSource>, ending: Option<&str>, num_bins: usize) -> Option<Vec<f32>> {
+    let mut envelope = Envelope::new(num_bins);
+    decode_into(sound, ending, &mut envelope)?;
+    envelope.bins(num_bins)
+}
 
 #[cfg(test)]
 mod tests {

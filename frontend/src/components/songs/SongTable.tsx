@@ -11,7 +11,8 @@ import type { Song } from "@/types"
 import { rowsWith, type WaitingAt } from "@/lib/waiting"
 import { SongRow, type RowActions } from "./SongRow"
 import { WaitingRow, type WaitingActions } from "./WaitingRow"
-import { getColumn, type ColumnId, type ColumnDef, DEFAULT_ORDER } from "./columns"
+import { DEFAULT_ORDER, type ColumnId } from "@/lib/columns"
+import { getColumn, type ColumnDef } from "./columns"
 
 import { SortTool } from "@/components/ui/SortTool"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -42,6 +43,7 @@ import { columnsWithoutRoom } from "./columnFit"
 import { ColumnGrip } from "./ColumnGrip"
 import { pulledWidths, type PullColumn } from "./columnPull"
 import { useListWidth } from "./useListWidth"
+import { usePhone } from "@/lib/phone"
 import { useShownRow } from "./useShownRow"
 
 interface SongTableProps {
@@ -206,6 +208,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
 // ── SortDropdown ──
 const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "position-asc", label: "Default order" },
+  { value: "match-asc", label: "Best match" },
   { value: "title-asc", label: "Title A–Z" },
   { value: "title-desc", label: "Title Z–A" },
   { value: "artist-asc", label: "Artist A–Z" },
@@ -220,14 +223,15 @@ const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "file_format-desc", label: "Type Z–A" },
 ]
 
-/** Only a playlist has an order of its own, and it does not know when its songs were added. */
-const sortsHere = (value: string, context: ColumnContext) =>
-  value.startsWith("position") ? context === "playlist" : !value.startsWith("created_at") || context !== "playlist"
+/** Only a playlist has an order of its own, and it does not know when its songs were added. Only a search has a best match. */
+const sortsHere = (value: string, context: ColumnContext, searched: boolean) =>
+  value.startsWith("match") ? searched : value.startsWith("position") ? context === "playlist" : !value.startsWith("created_at") || context !== "playlist"
 
 function SortDropdown({ value, onChange, context }: { value: string; onChange: (v: string) => void; context: ColumnContext }) {
   const chosen = SORT_OPTIONS.find((o) => o.value === value)?.label ?? value
+  const searched = useSongStore((state) => !!state.lastSearch) && context === "all-songs"
   return (
-    <SortTool value={value} chosen={chosen} onChange={onChange} options={SORT_OPTIONS.filter((o) => sortsHere(o.value, context))} />
+    <SortTool value={value} chosen={chosen} onChange={onChange} options={SORT_OPTIONS.filter((o) => sortsHere(o.value, context, searched))} />
   )
 }
 
@@ -297,6 +301,9 @@ export function SongTable({
     onReorder(active.id as number, over.id as number)
   }, [onReorder])
 
+  // a phone's row is the cover, title, artist and menu button, whatever columns are chosen
+  const phone = usePhone()
+
   // The columns the user chose, and of those the ones there is room for
   const chosenColumns = useMemo(() => {
     const order = columnConfig.order.length > 0 ? columnConfig.order : DEFAULT_ORDER
@@ -310,40 +317,41 @@ export function SongTable({
   const [pull, setPull] = useState<{ id: ColumnId; moved: number; from: PullColumn[]; noRoom: string } | null>(null)
   const pulled = pull && pulledWidths(pull.from, pull.id, pull.moved)
   const widthOf = (col: ColumnDef) => {
-    if (col.id === "title") return col.minWidth ?? 200
+    if (col.id === "title") return col.minWidth
     return pulled?.[col.id] ?? columnConfig.widths[col.id] ?? col.defaultWidth ?? 100
   }
   const [listRef, listWidth] = useListWidth()
   // the drag handle and the checkbox, which are no columns of the user's
-  const extraWidth = (isDraggable ? 16 : 0) + (selectMode ? 40 : 0)
+  const handleWidth = phone ? 44 : 16
+  const extraWidth = (isDraggable ? handleWidth : 0) + (selectMode ? 40 : 0)
   // no column comes or goes while a line is held, or the line would leave the pointer
   const noRoom = pull?.noRoom ?? (listWidth === null
     ? ""
     : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join())
   // the same array until the set changes, so that the rows are left alone
   const visibleColumns = useMemo(() => {
+    if (phone) return [getColumn("title")]
     const out = new Set(noRoom.split(","))
     return chosenColumns.filter((col) => !out.has(col.id))
-  }, [chosenColumns, noRoom])
+  }, [chosenColumns, noRoom, phone])
 
   // below this width the container scrolls
   const tableMinWidth = visibleColumns.reduce((sum, col) => sum + widthOf(col), extraWidth)
 
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
-  const beforeTitle = tableColspan - visibleColumns.length + visibleColumns.findIndex((col) => col.id === "title")
   const artistShown = visibleColumns.some((col) => col.id === "artist")
 
   // what the title has above its smallest; a line is pulled no further than there is room
   const free = listWidth === null ? 0 : Math.max(0, listWidth - tableMinWidth)
   const drawnNow = (): PullColumn[] =>
-    visibleColumns.map((col) => ({ id: col.id, width: widthOf(col) + (col.id === "title" ? free : 0), min: col.minWidth ?? 48 }))
+    visibleColumns.map((col) => ({ id: col.id, width: widthOf(col) + (col.id === "title" ? free : 0), min: col.minWidth }))
   // none on a phone, where the list scrolls sideways
-  const grip = listWidth === null ? undefined : (col: ColumnDef) => (
+  const grip = listWidth === null || phone ? undefined : (col: ColumnDef) => (
     <ColumnGrip
       label={col.label}
       width={widthOf(col)}
-      min={col.minWidth ?? 48}
+      min={col.minWidth}
       max={pulledWidths(drawnNow(), col.id, -listWidth)[col.id] ?? widthOf(col)}
       usual={col.defaultWidth ?? 100}
       held={pull?.id === col.id}
@@ -487,9 +495,9 @@ export function SongTable({
       onSortChange(field)
     } else if (field === (askedSort?.field ?? sortField)) {
       // a second press before the answer is about the order asked for
-      sortSongs(field, (askedSort?.order ?? sortOrder) === "asc" ? "desc" : "asc")
+      void sortSongs(field, (askedSort?.order ?? sortOrder) === "asc" ? "desc" : "asc")
     } else {
-      sortSongs(field, "asc")
+      void sortSongs(field, "asc")
     }
   }
 
@@ -500,7 +508,7 @@ export function SongTable({
     if (onSortChange) {
       onSortChange(field, order)
     } else if (field !== "position") {
-      sortSongs(field as SortField, order)
+      void sortSongs(field as SortField, order)
     }
   }
 
@@ -512,15 +520,14 @@ export function SongTable({
   // the place for the tools in the page's head
   const [head, setHead] = useState<Element | null>(null)
   useLayoutEffect(() => {
-    // known only once the page stands, and before it is painted
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- known only once the page stands, and before it is painted
     setHead(document.querySelector("[data-scroll-main] [data-head-tools]"))
   }, [])
 
-  const order = showSort && (
+  const order = (showSort || !phone) && (
     <>
-      <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />
-      <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
+      {showSort && <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />}
+      {!phone && <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />}
     </>
   )
   const picking = (showSort || selectMode) && (
@@ -616,7 +623,7 @@ export function SongTable({
         // once for a list: a page that failed is not asked for again by itself, Load more does that
         if (entry.isIntersecting && hasMore && !loading && askedFor.current !== list) {
           askedFor.current = list
-          fetchMore()
+          void fetchMore()
         }
       },
       { root: scroller, rootMargin: "0px 0px 600px 0px" },
@@ -672,7 +679,7 @@ export function SongTable({
           />
           <tbody>
             {/* in the shape of the rows to come: the cover and the lines beside it, a short line elsewhere */}
-            {[...Array(6)].map((_, i) => (
+            {Array.from({ length: 6 }, (_, i) => (
               <tr key={i} className="h-14">
                 {isDraggable && <td />}
                 {visibleColumns.map((col) => (
@@ -722,7 +729,7 @@ export function SongTable({
       <div className="song-tools sticky left-0 z-30 @container">{toolbar}</div>
       <div ref={setHeadEdge} aria-hidden="true" />
       {/* the handle for dragging hangs in the margin, so that every list starts at the same edge */}
-      <div className="song-list" data-stuck={stuck || undefined} style={{ minWidth: tableMinWidth, marginLeft: isDraggable ? -16 : undefined }}>
+      <div className="song-list" data-stuck={stuck || undefined} style={{ minWidth: tableMinWidth, marginLeft: isDraggable && !phone ? -16 : undefined }}>
         <Draggable when={isDraggable} sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}
           overlay={
                     <DragOverlay dropAnimation={null}>
@@ -755,7 +762,7 @@ export function SongTable({
         >
         <table className="w-full border-separate border-spacing-0" style={{ tableLayout: "fixed", minWidth: tableMinWidth }}>
           <colgroup>
-            {isDraggable && <col style={{ width: 16 }} />}
+            {isDraggable && <col style={{ width: handleWidth }} />}
             {selectMode && <col style={{ width: 40 }} />}
             {visibleColumns.map((col) => (
               <col
@@ -794,7 +801,7 @@ export function SongTable({
                 const what = rows ? rows[virtualRow.index] : virtualRow.index
                 if (typeof what === "object") {
                   return waitingActions && (
-                    <WaitingRow key={-what.id} row={what} before={beforeTitle} colSpan={tableColspan - beforeTitle} actions={waitingActions} isDraggable={isDraggable} />
+                    <WaitingRow key={-what.id} row={what} columns={visibleColumns} before={tableColspan - visibleColumns.length} actions={waitingActions} isDraggable={isDraggable} />
                   )
                 }
                 const song = songs[what]

@@ -1,9 +1,12 @@
 /* Now Playing, laid over the stage: the covers are drawn by the scene; this holds the title, the way back, the light
    switch and the places where the queue's covers can be pressed. */
+import { phoneShape } from "@/lib/phone"
 import { useEffect, useRef } from "react"
 import { ChevronDown } from "lucide-react"
 import { displayArtist } from "@/lib/displayArtist"
+import { isGuest } from "@/lib/guestSongs"
 import { moveCover, pressCover } from "@/components/player/carryCover"
+import { swipeSong } from "@/components/player/swipeSong"
 import { SkyLyrics } from "@/components/player/SkyLyrics"
 import { Choice } from "@/components/settings/controls"
 import "@/components/settings/settings.css"
@@ -114,7 +117,8 @@ function QueueCovers({ flat }: { flat: boolean }) {
   })
 }
 
-const standAbove = (top: number) => stage.setTitleTop(top)
+// on a phone lying down the cover comes right to the words: room between them
+const standAbove = (top: number) => stage.setTitleTop(phoneShape() === "wide" ? top - 10 : top)
 
 function Title({ song }: { song: Song }) {
   const words = useRef<HTMLDivElement>(null)
@@ -126,8 +130,10 @@ function Title({ song }: { song: Song }) {
     <div className="night-title has-more" ref={words} {...menuProps(target)}>
       <h2 data-size={size}>{song.title || "Untitled"}</h2>
       <p className="relative">
-        <span {...menuProps(() => artistTarget(song.artist))}>{displayArtist(song)}</span>
-        {[album, song.year].filter(Boolean).map((part) => `, ${part}`)}
+        <span className="night-of">
+          <span {...menuProps(() => (isGuest(song) ? null : artistTarget(song.artist)))}>{displayArtist(song)}</span>
+          {[album, song.year].filter(Boolean).map((part) => `, ${part}`)}
+        </span>
         <MoreButton target={target} label={`More for ${song.title}`} className="!absolute -top-0.5 left-full ml-1" />
       </p>
     </div>
@@ -160,8 +166,8 @@ function useFocusInAndBack(open: boolean) {
   useEffect(() => {
     if (!open) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    back.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
-    return () => opener?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+    back.current?.focus({ preventScroll: true, focusVisible: false })
+    return () => opener?.focus({ preventScroll: true, focusVisible: false })
   }, [open])
   return back
 }
@@ -182,7 +188,7 @@ export function NowPlaying() {
   useEffect(() => stage.lift(false), [view])
 
   return (
-    <section className="night-now" data-flat={flat || undefined} aria-label="Now playing" inert={!lifted}>
+    <section className="night-now" data-flat={flat || undefined} aria-label="Now playing" inert={!lifted} onPointerDownCapture={swipeSong}>
       <button ref={back} className="night-back" onClick={() => stage.lift(false)}>
         <ChevronDown size={18} strokeWidth={2} />
         Back

@@ -13,7 +13,8 @@ interface Props {
 export function LyricsOffer({ lyrics, online, looking }: Props) {
   const host = useLyricsHost()
   useEffect(() => void useLyricsAddressStore.getState().load(), [])
-  if (lyrics?.synced?.length) return null
+  // what the listener chose is not looked for again
+  if (lyrics?.synced?.length || (lyrics?.source && ["chosen", "typed", "refused"].includes(lyrics.source))) return null
   const words = !!lyrics?.plain
   if (online) {
     const line = looking

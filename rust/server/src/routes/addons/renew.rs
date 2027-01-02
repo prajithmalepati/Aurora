@@ -13,7 +13,7 @@ use crate::AppState;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SameFile {
     pub size: u64,
-    etag: Option<String>,
+    pub etag: Option<String>,
 }
 
 /// The bytes of a file an answer holds; `end` is the first one after them.
@@ -55,36 +55,40 @@ pub(super) fn asked_range(range: &str) -> Option<(u64, Option<u64>)> {
 
 /// The files of the songs played last, by song.
 #[derive(Default)]
-pub(super) struct Heard(Mutex<VecDeque<(i64, SameFile)>>);
+pub(super) struct Heard(Mutex<VecDeque<(String, SameFile)>>);
 
 impl Heard {
-    pub fn keep(&self, song_id: i64, file: SameFile) {
+    pub(crate) fn keep(&self, song: String, file: SameFile) {
         let mut heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        heard.retain(|(id, _)| *id != song_id);
-        heard.push_back((song_id, file));
+        heard.retain(|(id, _)| *id != song);
+        heard.push_back((song, file));
         if heard.len() > 32 {
             heard.pop_front();
         }
     }
 
-    pub fn of(&self, song_id: i64) -> Option<SameFile> {
+    pub(crate) fn of(&self, song: &str) -> Option<SameFile> {
         let heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        heard.iter().find(|(id, _)| *id == song_id).map(|(_, file)| file.clone())
+        heard.iter().find(|(id, _)| id == song).map(|(_, file)| file.clone())
     }
 }
 
 /// The right to ask a song's add-on for one new link.
 pub(super) struct Renewal {
     pub state: Arc<AppState>,
-    pub song_id: i64,
+    /// The song that keeps the new link; none for one that is not in the library.
+    pub song_id: Option<i64>,
     pub addon_id: String,
     pub external_id: String,
+    pub opus: bool,
+    /// The link that broke off.
+    pub ended: String,
 }
 
 impl Renewal {
     /// The bytes `from..end` of `file` under a new link; `None` when it is not surely the same file.
-    pub async fn go_on(self, file: &SameFile, from: u64, end: u64) -> Option<reqwest::Response> {
-        let (url, expires) = fresh_link(&self.state, &self.addon_id, &self.external_id).await.ok()?;
+    pub(crate) async fn go_on(self, file: &SameFile, from: u64, end: u64) -> Option<reqwest::Response> {
+        let (url, expires) = fresh_link(&self.state, &self.addon_id, &self.external_id, self.opus, Some(&self.ended)).await.ok()?;
         let owner = enabled_owner(&self.state, &*self.state.conn.lock().await, &self.addon_id);
         let addons: &AddonState = &self.state.addon_state;
         let range = format!("bytes={from}-{}", end.checked_sub(1)?);
@@ -93,8 +97,10 @@ impl Renewal {
         if part != (Part { file: file.clone(), start: from, end }) {
             return None;
         }
-        let conn = self.state.conn.lock().await;
-        let _ = aurora_core::db::queries::update_song_stream_url(&conn, self.song_id, &url, &expires);
+        if let Some(song_id) = self.song_id {
+            let conn = self.state.conn.lock().await;
+            let _ = aurora_core::db::queries::update_song_stream_url(&conn, song_id, &url, &expires);
+        }
         Some(answer)
     }
 }

@@ -449,12 +449,13 @@ describe("playerStore", () => {
       expect(state.queue.map((s) => s.id).sort()).toEqual([1, 2, 3])
     })
 
-    it("preserves current song position after shuffle", () => {
-      const songs = [song({ id: 1 }), song({ id: 2 }), song({ id: 3 })]
-      usePlayerStore.getState().playSong(songs[1], songs)
+    it("goes on with the song that plays, and has every other one still to come", () => {
+      const songs = Array.from({ length: 9 }, (_, i) => song({ id: i + 1 }))
+      usePlayerStore.getState().playSong(songs[4], songs)
       usePlayerStore.getState().toggleShuffle()
-      const state = usePlayerStore.getState()
-      expect(state.queue[state.queueIndex].id).toBe(2)
+      const { queue, queueIndex } = usePlayerStore.getState()
+      expect([queueIndex, queue[0].id]).toEqual([0, 5])
+      expect(queue.map((s) => s.id).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
     })
 
     it("restores original queue on unshuffle", () => {

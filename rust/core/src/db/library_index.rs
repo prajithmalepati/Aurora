@@ -2,14 +2,20 @@
 //!
 //! Read-only: five queries in one read transaction, none per song.
 
+use std::collections::{BTreeMap, HashSet};
+
 use rusqlite::{Connection, Result, Row};
 use serde::Serialize;
+
+use crate::genres;
 
 #[derive(Debug, Default, Serialize)]
 pub struct LibraryIndex {
     pub songs: SongColumns,
     pub tags: Vec<Named>,
     pub playlists: Vec<Named>,
+    /// Genres of these songs, in small letters, that are another one in another language or spelling, and that one.
+    pub genres: BTreeMap<String, String>,
 }
 
 /// One entry per song that is not missing, in id order. `None` is unknown.
@@ -49,6 +55,7 @@ const SONGS: &str = "SELECT id, NULLIF(title, ''), NULLIF(artist, ''), NULLIF(al
 
 pub fn library_index(conn: &Connection) -> Result<LibraryIndex> {
     // Dropped without a commit: nothing is written, all reads see one snapshot.
+    #[expect(clippy::disallowed_methods, reason = "it only reads")]
     let tx = conn.unchecked_transaction()?;
     let mut songs = read_songs(&tx)?;
     songs.tags = read_links(
@@ -62,10 +69,17 @@ pub fn library_index(conn: &Connection) -> Result<LibraryIndex> {
         &songs.id,
     )?;
     Ok(LibraryIndex {
-        songs,
         tags: read_named(&tx, "SELECT id, name FROM tags ORDER BY name, id")?,
         playlists: read_named(&tx, "SELECT id, name FROM playlists ORDER BY name, id")?,
+        genres: called_otherwise(&songs.genre),
+        songs,
     })
+}
+
+fn called_otherwise(texts: &[Option<String>]) -> BTreeMap<String, String> {
+    let texts: HashSet<&str> = texts.iter().flatten().map(String::as_str).collect();
+    let genres = texts.into_iter().flat_map(genres::split).map(|genre| (genre.to_lowercase(), genres::one_name(genre)));
+    genres.filter(|(genre, one)| genre != one).collect()
 }
 
 fn read_songs(conn: &Connection) -> Result<SongColumns> {

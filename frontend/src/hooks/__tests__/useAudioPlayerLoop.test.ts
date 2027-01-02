@@ -139,7 +139,9 @@ class Engine {
   setVolume(v: number) { this.volume = v }
   getVolume() { return this.volume }
   fades = 0
-  fade(_from: number, to: number) { this.volume = to; this.fades++ }
+  /** How long the last fade was to take, in ms. */
+  fading = 0
+  fade(_from: number, to: number, ms: number) { this.volume = to; this.fades++; this.fading = ms }
   isPlaying() { return this.playing }
   isLoaded() { return this.loaded }
   resetToStart() {}
@@ -568,6 +570,20 @@ describe.each(["linear", "equalpower", "overlap", "lagged"])("a skip with a %s c
     await t.run(1)
     expect(t.sounding()).toEqual([engines()[1]])
     expect(engines()[1].getVolume()).toBe(t.player().volume)
+  })
+
+  // the other two curves go by the clock alone
+  it.runIf(["linear", "lagged"].includes(crossfadeCurve))("fades a song that comes late in only for what is left of the fade", async () => {
+    slow(2)
+    const t = await start()
+    await t.run(5)
+    t.player().skip()
+    await t.run(4)
+    engines()[1].arrive()
+    await t.run(1.5)
+    expect(engines()[1].fades).toBe(1)
+    expect(engines()[1].fading).toBeLessThanOrEqual(1100)
+    expect(engines()[1].fading).toBeGreaterThanOrEqual(250)
   })
 
   it("says that the next song is still silent only until it is heard", async () => {
@@ -1265,4 +1281,19 @@ describe("a trim tried before it is saved", () => {
     expect(t.player()).toMatchObject({ currentSong: null, queue: [], isPlaying: false })
     expect(t.sounding()).toHaveLength(0)
   })
+})
+
+it("counts one quick jump from the last, though the engine still names the place before them", async () => {
+  const t = await setup()
+  const { requestSeek } = await import("@/lib/seekBridge")
+  t.player().playSong(song(), [song()])
+  await t.run(2)
+  vi.spyOn(t.sounding()[0], "seek").mockImplementation(() => {})
+  let at = 10
+  // over more than one turn of the clock that reads the engine
+  for (let i = 0; i < 6; i++) {
+    requestSeek((at += 5))
+    await vi.advanceTimersByTimeAsync(150)
+    expect(t.player().seek, `jump ${i + 1}`).toBe(at)
+  }
 })

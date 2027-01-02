@@ -1,5 +1,6 @@
 //! Counts the engine's own threads. Alone in its file, so that no other test's threads are there.
 #![cfg(target_os = "linux")]
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use aurora_audio::{Engine, NullOutput};
 use std::path::PathBuf;

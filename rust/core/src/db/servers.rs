@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::Result;
 use rusqlite::types::Value;
 use rusqlite::{
-    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+    Connection, OptionalExtension, Row, params, params_from_iter,
 };
 
 use super::queries::{ImportSong, chrono_now};
@@ -227,15 +227,9 @@ fn cover_path(server_id: i64, cover_id: &str) -> Option<String> {
     Some(out)
 }
 
-/// A write lock from the start: a deferred transaction that reads first fails
-/// when another connection (the scanner) writes in between.
-pub fn write_tx(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
-    Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
-}
-
 /// Add or update one batch in a single short transaction.
 pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> Result<Counts> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let source = source_of(server_id);
     let now = chrono_now();
     let n = COLUMNS.split(',').count();
@@ -318,7 +312,7 @@ const CHANGED: &str = "metadata_version = 0, album_art_path = NULL, dominant_col
 /// Add new files under what their paths say. A changed file keeps its tags
 /// until they are read again; an unchanged one is left alone.
 pub fn upsert_files(conn: &Connection, server_id: i64, files: &[FileSong]) -> Result<Counts> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let source = source_of(server_id);
     let now = chrono_now();
     let mut counts = Counts::default();
@@ -441,7 +435,7 @@ pub fn lose_cover(conn: &Connection, song_id: i64) -> Result<()> {
 /// Keep what a file said, over what its path said, and count it as read. `None`
 /// for a file that cannot be read: it keeps its names until it changes.
 pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Result<()> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     if let Some(t) = tags {
         let json = |names: &[String]| (!names.is_empty()).then(|| serde_json::json!(names).to_string());
         let (track_gain, track_peak, album_gain, album_peak) = t.replaygain;
@@ -667,6 +661,55 @@ fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Re
     Ok(())
 }
 
+/// Everything that hangs on a song, for another row of the same song.
+pub(super) struct HandOver {
+    moves: Vec<String>,
+    refused: HashSet<i64>,
+}
+
+impl HandOver {
+    pub(super) fn new(conn: &Connection) -> rusqlite::Result<Self> {
+        // that a playlist brought the one in says nothing about the other
+        let moves = conn
+            .prepare(
+                "SELECT 'UPDATE OR IGNORE ' || m.name || ' SET ' || f.\"from\" || ' = ?2 WHERE ' || f.\"from\" || ' = ?1' \
+                 FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.\"table\" = 'songs' AND m.name <> 'sought'",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self { moves, refused: waiting::refused_songs(conn)? })
+    }
+
+    /// Tags, playlists, plays and typed words of `old` go to `new`, and `old` goes.
+    pub(super) fn all(&self, conn: &Connection, old: i64, new: i64) -> Result<()> {
+        // first: new words forget the lyrics looked up by the old ones
+        edits::add_missing(conn, old, new)?;
+        // plays of both count; what one of the two alone has is moved with the rest
+        conn.prepare_cached(
+            "UPDATE aurora_ext SET play_count = aurora_ext.play_count + o.play_count, \
+             last_played_at = NULLIF(MAX(IFNULL(aurora_ext.last_played_at, ''), IFNULL(o.last_played_at, '')), '') \
+             FROM (SELECT * FROM aurora_ext WHERE song_id = ?1) AS o WHERE aurora_ext.song_id = ?2",
+        )?
+        .execute([old, new])?;
+        for one in &self.moves {
+            conn.prepare_cached(one)?.execute([old, new])?;
+        }
+        // lists that have the new one already
+        let twice: Vec<(i64, i64)> = conn
+            .prepare_cached("DELETE FROM playlist_songs WHERE song_id = ?1 RETURNING playlist_id, position")?
+            .query_map([old], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (playlist, position) in twice {
+            waiting::close_gap(conn, playlist, position)?;
+        }
+        if self.refused.contains(&old) {
+            waiting::carry_refused(conn, old, new)?;
+        }
+        conn.prepare_cached("DELETE FROM songs WHERE id = ?1")?.execute([old])?;
+        Ok(())
+    }
+}
+
 /// What the listener did with songs of a removed server goes to the songs of `source` that are surely the same and that
 /// `there` says yes to. Where more than one could be meant, nothing is guessed and it waits on.
 fn come_back(conn: &Connection, source: &str, there: impl Fn(&Known) -> bool) -> Result<()> {
@@ -676,37 +719,13 @@ fn come_back(conn: &Connection, source: &str, there: impl Fn(&Known) -> bool) ->
     }
     let mut back = known(conn, source)?;
     back.retain(there);
-    let refused = waiting::refused_songs(conn)?;
-    // plays of both count; what one of the two alone has is moved with the rest
-    let mut add_plays = conn.prepare(
-        "UPDATE aurora_ext SET play_count = aurora_ext.play_count + o.play_count, \
-         last_played_at = NULLIF(MAX(IFNULL(aurora_ext.last_played_at, ''), IFNULL(o.last_played_at, '')), '') \
-         FROM (SELECT * FROM aurora_ext WHERE song_id = ?1) AS o WHERE aurora_ext.song_id = ?2",
-    )?;
-    let moves: Vec<String> = conn
-        .prepare(
-            "SELECT 'UPDATE OR IGNORE ' || m.name || ' SET ' || f.\"from\" || ' = ?2 WHERE ' || f.\"from\" || ' = ?1' \
-             FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.\"table\" = 'songs'",
-        )?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut moves = moves.iter().map(|sql| conn.prepare(sql)).collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut remove = conn.prepare("DELETE FROM songs WHERE id = ?1")?;
+    let hand_over = HandOver::new(conn)?;
     for key in [same_file, same_name, same_song] {
         let mut done = HashSet::new();
         let found = by_key(&back, key);
         for (key, old) in by_key(&left, key) {
             let (Some(old), Some(Some(new))) = (old, found.get(&key)) else { continue };
-            // first: new words forget the lyrics looked up by the old ones
-            edits::add_missing(conn, old.id, new.id)?;
-            add_plays.execute([old.id, new.id])?;
-            for one in &mut moves {
-                one.execute([old.id, new.id])?;
-            }
-            if refused.contains(&old.id) {
-                waiting::carry_refused(conn, old.id, new.id)?;
-            }
-            remove.execute([old.id])?;
+            hand_over.all(conn, old.id, new.id)?;
             done.extend([old.id, new.id]);
         }
         left.retain(|s| !done.contains(&s.id));
@@ -718,7 +737,7 @@ fn come_back(conn: &Connection, source: &str, there: impl Fn(&Known) -> bool) ->
 /// Mark the songs not in `seen`, or none when they are too many; those that only
 /// moved are not among them. Call only after a complete pass.
 pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>, gone: Gone) -> Result<Marked> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     follow_moved(&tx, server_id, seen)?;
     come_back(&tx, &source_of(server_id), |s| s.address.as_ref().is_some_and(|a| seen.contains(a)))?;
     let (missing, present) = {
@@ -805,6 +824,7 @@ fn leave_waiting(conn: &Connection, id: i64) -> rusqlite::Result<()> {
             isrc: r.get(6)?,
             mbid: r.get(7)?,
             trim: (r.get(8)?, r.get(9)?),
+            ..ImportSong::default()
         };
         waiting::add(conn, r.get(0)?, r.get(1)?, &song, &now)?;
     }
@@ -814,7 +834,7 @@ fn leave_waiting(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 /// Remove the server and its songs. In playlists each song leaves a waiting row at its place. A song the listener did
 /// something with stays as a row of [`REMOVED`], for [`come_back`].
 pub fn delete(conn: &Connection, id: i64) -> Result<bool> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let source = source_of(id);
     // what waits from an earlier time goes along: two rows of one song would never be told apart again
     come_back(&tx, &source, |_| true)?;

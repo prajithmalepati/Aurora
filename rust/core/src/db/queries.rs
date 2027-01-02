@@ -1,4 +1,4 @@
-//! Database query functions — ported from Python routers + filter_engine.
+//! Database query functions.
 //!
 //! All functions take a `&Connection` and return typed results.
 //! No HTTP dependencies — pure DB access.
@@ -6,15 +6,17 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
+use crate::db::search::Found;
 use crate::filter;
+use crate::scanner::artists::cut;
 use crate::serializer;
 
 // ── Song queries ──────────────────────────────────────────────────────────
 
 /// Base SELECT for songs with GROUP_CONCAT tags + playlists.
-/// Mirrors Python `SONG_SELECT_QUERY` exactly.
 const SONG_SELECT: &str = r#"
 SELECT
     s.id, s.title, s.artist, s.album, s.duration,
@@ -26,13 +28,13 @@ SELECT
     s.artists, s.featured_artists,
     s.stream_url, s.stream_url_expires_at, s.artwork_url,
     GROUP_CONCAT(DISTINCT t.name) AS tags,
-    GROUP_CONCAT(DISTINCT p.id || ':' || p.name) AS playlists,
+    GROUP_CONCAT(DISTINCT p.id || ':' || replace(p.name, ',', char(31))) AS playlists,
     s.created_at, s.updated_at,
     s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
     s.user_edits IS NOT NULL AS edited,
-    s.missing_since IS NOT NULL AS missing
+    CASE WHEN s.missing_since IS NULL THEN 0 WHEN s.missing_since = 'heard' THEN s.external_id ELSE 1 END AS missing
 FROM songs s
 LEFT JOIN song_tags st ON s.id = st.song_id
 LEFT JOIN tags t ON st.tag_id = t.id
@@ -67,40 +69,62 @@ fn sort_column(sort: &str) -> &'static str {
 /// Row index constants for the SONG_SELECT columns.
 /// These MUST match the column order in SONG_SELECT exactly.
 mod col {
-    pub const ID: usize = 0;
-    pub const TITLE: usize = 1;
-    pub const ARTIST: usize = 2;
-    pub const ALBUM: usize = 3;
-    pub const DURATION: usize = 4;
-    pub const FILE_PATH: usize = 5;
-    pub const FILE_FORMAT: usize = 6;
-    pub const ALBUM_ART_PATH: usize = 7;
-    pub const SOURCE: usize = 8;
-    pub const BITRATE: usize = 9;
-    pub const SAMPLE_RATE: usize = 10;
-    pub const BIT_DEPTH: usize = 11;
-    pub const FILE_SIZE: usize = 12;
-    pub const WAVEFORM_PEAKS: usize = 13;
-    pub const DOMINANT_COLOR: usize = 14;
-    pub const DOMINANT_COLOR_2: usize = 15;
-    pub const REPLAYGAIN_TRACK_GAIN: usize = 16;
-    pub const REPLAYGAIN_TRACK_PEAK: usize = 17;
-    pub const REPLAYGAIN_ALBUM_GAIN: usize = 18;
-    pub const REPLAYGAIN_ALBUM_PEAK: usize = 19;
-    pub const ARTISTS: usize = 20;
-    pub const FEATURED_ARTISTS: usize = 21;
-    pub const STREAM_URL: usize = 22;
-    pub const STREAM_URL_EXPIRES_AT: usize = 23;
-    pub const ARTWORK_URL: usize = 24;
-    pub const TAGS: usize = 25;
-    pub const PLAYLISTS: usize = 26;
-    pub const CREATED_AT: usize = 27;
-    pub const UPDATED_AT: usize = 28;
+    pub(crate) const ID: usize = 0;
+    pub(crate) const TITLE: usize = 1;
+    pub(crate) const ARTIST: usize = 2;
+    pub(crate) const ALBUM: usize = 3;
+    pub(crate) const DURATION: usize = 4;
+    pub(crate) const FILE_PATH: usize = 5;
+    pub(crate) const FILE_FORMAT: usize = 6;
+    pub(crate) const ALBUM_ART_PATH: usize = 7;
+    pub(crate) const SOURCE: usize = 8;
+    pub(crate) const BITRATE: usize = 9;
+    pub(crate) const SAMPLE_RATE: usize = 10;
+    pub(crate) const BIT_DEPTH: usize = 11;
+    pub(crate) const FILE_SIZE: usize = 12;
+    pub(crate) const WAVEFORM_PEAKS: usize = 13;
+    pub(crate) const DOMINANT_COLOR: usize = 14;
+    pub(crate) const DOMINANT_COLOR_2: usize = 15;
+    pub(crate) const REPLAYGAIN_TRACK_GAIN: usize = 16;
+    pub(crate) const REPLAYGAIN_TRACK_PEAK: usize = 17;
+    pub(crate) const REPLAYGAIN_ALBUM_GAIN: usize = 18;
+    pub(crate) const REPLAYGAIN_ALBUM_PEAK: usize = 19;
+    pub(crate) const ARTISTS: usize = 20;
+    pub(crate) const FEATURED_ARTISTS: usize = 21;
+    pub(crate) const STREAM_URL: usize = 22;
+    pub(crate) const STREAM_URL_EXPIRES_AT: usize = 23;
+    pub(crate) const ARTWORK_URL: usize = 24;
+    pub(crate) const TAGS: usize = 25;
+    pub(crate) const PLAYLISTS: usize = 26;
+    pub(crate) const CREATED_AT: usize = 27;
+    pub(crate) const UPDATED_AT: usize = 28;
     /// First of the v2.1 fields appended by `push_v21_fields`.
-    pub const V21_FIELDS: usize = 29;
+    pub(crate) const V21_FIELDS: usize = 29;
 }
 
-/// Serialize a rusqlite Row into the canonical song JSON.
+/// What the `missing` column of a song says.
+enum Standing<'a> {
+    Here,
+    /// its file is gone, or its server no longer has it
+    Gone,
+    /// it was heard from outside and never was in the library; its source knows it by this
+    Heard(&'a str),
+}
+
+impl<'a> Standing<'a> {
+    fn read(row: &'a rusqlite::Row, at: usize) -> rusqlite::Result<Self> {
+        Ok(match row.get_ref(at)? {
+            ValueRef::Text(id) => Self::Heard(std::str::from_utf8(id).unwrap_or_default()),
+            ValueRef::Integer(1) => Self::Gone,
+            _ => Self::Here,
+        })
+    }
+}
+
+/// `missing_since` of a song that was played from a source and never added: the history keeps it, and everything that
+/// shows the library leaves it out, as it does a song whose file is gone.
+pub const ONLY_HEARD: &str = "heard";
+
 /// Append the v2.1 song fields (tag metadata and play stats), selected as the
 /// last nine columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
 fn push_v21_fields(
@@ -120,14 +144,22 @@ fn push_v21_fields(
         if row.get::<_, bool>(first + 7)? {
             obj.insert("edited".into(), true.into());
         }
-        // there only when its file is gone, or its server no longer has it
-        if row.get::<_, bool>(first + 8)? {
-            obj.insert("missing".into(), true.into());
+        // nothing for most
+        match Standing::read(row, first + 8)? {
+            Standing::Here => {}
+            Standing::Gone => {
+                obj.insert("missing".into(), true.into());
+            }
+            Standing::Heard(id) => {
+                obj.insert("guest".into(), true.into());
+                obj.insert("external_id".into(), id.into());
+            }
         }
     }
     Ok(song)
 }
 
+/// Serialize a rusqlite Row into the canonical song JSON.
 fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<serde_json::Value> {
     let song = serializer::song_to_json(
         row.get(col::ID)?,
@@ -172,7 +204,8 @@ fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<ser
 
 type SqlParams = Vec<Box<dyn rusqlite::types::ToSql>>;
 
-/// The WHERE clause of the song list, and its parameters.
+/// The WHERE clause of the song list, and its parameters. Here `search` is looked for letter by letter, which is only
+/// for signs; words go through [`super::search`].
 fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams) {
     // Build WHERE clause dynamically
     let mut conditions: Vec<String> = vec!["s.missing_since IS NULL".to_string()];
@@ -199,22 +232,13 @@ fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams
     if let Some(src) = source {
         if src == "offline" {
             conditions.push("(s.source IN ('local_scan', 'manual'))".to_string());
-        } else if let Some(addon_id) = src.strip_prefix("addon:") {
-            conditions.push("s.source = ?".to_string());
-            params.push(Box::new(format!("addon:{}", addon_id)));
-        } else if src.starts_with("server:") {
+        } else if src.starts_with("addon:") || src.starts_with("server:") {
             conditions.push("s.source = ?".to_string());
             params.push(Box::new(src.to_string()));
         }
     }
 
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", conditions.join(" AND "))
-    };
-
-    (where_clause, params)
+    (format!(" WHERE {}", conditions.join(" AND ")), params)
 }
 
 /// The ids of the whole list `list_songs` pages through, in the same order.
@@ -225,7 +249,26 @@ pub fn list_song_ids(
     sort: &str,
     order: &str,
 ) -> Result<Vec<i64>> {
-    ids_in_order(conn, list_filter(search, source), sort, order, -1, 0)
+    match found(conn, search, source)? {
+        Some(found) if sort == BEST_FIRST => Ok(found.ids),
+        Some(found) => ids_in_order(conn, one_of(&found.ids), sort, order, -1, 0),
+        None => ids_in_order(conn, list_filter(search, source), sort, order, -1, 0),
+    }
+}
+
+/// The order of a search by how well each song fits. Without a search it is by title.
+pub const BEST_FIRST: &str = "match";
+
+/// The songs a search means; None where nothing is searched for, or only signs.
+fn found(conn: &Connection, search: Option<&str>, source: Option<&str>) -> Result<Option<Found>> {
+    let Some(typed) = search else { return Ok(None) };
+    let (filter, params) = list_filter(None, source);
+    let params: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    super::search::find(conn, &filter, &params, typed)
+}
+
+fn one_of(ids: &[i64]) -> (String, SqlParams) {
+    (" WHERE s.id IN (SELECT value FROM json_each(?))".to_string(), vec![Box::new(serde_json::json!(ids).to_string())])
 }
 
 /// The ids of the songs that pass `filter`, sorted, from `offset` on; a negative `limit` is all of them.
@@ -265,7 +308,7 @@ fn ids_in_order(
 /// Returns `(songs_json, total_count)`.
 ///
 /// `source` filter values:
-/// - `"offline"` => `source IN ('local_scan','manual') OR source IS NULL`
+/// - `"offline"` => `source IN ('local_scan','manual')`
 /// - `"addon:<id>"`, `"server:<id>"` => exact source match
 /// - `None` => no source filter (all songs)
 pub fn list_songs(
@@ -277,6 +320,43 @@ pub fn list_songs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<serde_json::Value>, i64)> {
+    let page = list_page(conn, search, source, sort, order, limit, offset)?;
+    Ok((page.songs, page.total))
+}
+
+/// A page of the song list. In a search, a song found by its words has the `line` that was meant.
+pub struct ListPage {
+    pub songs: Vec<serde_json::Value>,
+    pub total: i64,
+    /// nothing is written as it was typed; these are close
+    pub near: bool,
+}
+
+/// [`list_songs`], and what is to be said about a search.
+pub fn list_page(
+    conn: &Connection,
+    search: Option<&str>,
+    source: Option<&str>,
+    sort: &str,
+    order: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<ListPage> {
+    if let Some(found) = found(conn, search, source)? {
+        let ids = if sort == BEST_FIRST {
+            let skip = usize::try_from(offset).unwrap_or(0);
+            found.ids.iter().skip(skip).take(usize::try_from(limit).unwrap_or(usize::MAX)).copied().collect()
+        } else {
+            ids_in_order(conn, one_of(&found.ids), sort, order, limit, offset)?
+        };
+        let mut songs = get_songs_by_ids(conn, &ids)?;
+        for song in &mut songs {
+            if let Some(line) = song["id"].as_i64().and_then(|id| found.lines.get(&id)) {
+                song["line"] = line.as_str().into();
+            }
+        }
+        return Ok(ListPage { songs, total: found.ids.len() as i64, near: found.near });
+    }
     let (where_clause, params) = list_filter(search, source);
 
     // Count query
@@ -290,7 +370,7 @@ pub fn list_songs(
     // the page's ids first: joining tags and playlists before the window would do it for every song of the library
     let ids = ids_in_order(conn, (where_clause, params), sort, order, limit, offset)?;
 
-    Ok((get_songs_by_ids(conn, &ids)?, total))
+    Ok(ListPage { songs: get_songs_by_ids(conn, &ids)?, total, near: false })
 }
 
 /// Get a single song by ID (with waveform_peaks).
@@ -350,48 +430,6 @@ pub fn get_song_file_path(conn: &Connection, song_id: i64) -> Result<Option<Opti
         None => Ok(None),
     }
 }
-
-/// Increment `play_count` and set `last_played_at = now()` for a song.
-/// Uses aurora_ext table (dual-track versioning).
-/// Returns `Ok(Some((song_json, play_count, last_played_at)))` if song exists, `Ok(None)` if not found.
-pub fn increment_play_count(
-    conn: &Connection,
-    song_id: i64,
-) -> Result<Option<(serde_json::Value, i64, Option<String>)>> {
-        // Verify song exists
-        let exists: bool = conn
-            .query_row(
-                "SELECT COUNT(*) FROM songs WHERE id = ?1",
-                [song_id],
-                |r| r.get::<_, i64>(0),
-            )?
-            > 0;
-        if !exists {
-            return Ok(None);
-        }
-
-        let now = chrono_now();
-
-        // Upsert into aurora_ext
-        conn.execute(
-            "INSERT INTO aurora_ext (song_id, play_count, last_played_at) \
-             VALUES (?1, 1, ?2) \
-             ON CONFLICT(song_id) DO UPDATE SET \
-               play_count = play_count + 1, \
-               last_played_at = ?2",
-            rusqlite::params![song_id, now],
-        )?;
-
-        // Read back play fields
-        let (pc, lpa): (i64, Option<String>) = conn.query_row(
-            "SELECT play_count, last_played_at FROM aurora_ext WHERE song_id = ?1",
-            [song_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-
-        let song = get_song(conn, song_id)?;
-        Ok(song.map(|s| (s, pc, lpa)))
-    }
 
 /// Create a song. Returns `(id, song_json)`.
 pub fn create_song(
@@ -634,7 +672,7 @@ pub fn filter_songs_page(
         compiled.where_sql,
         sort_column(page.sort),
     );
-    let mut params = compiled.params.clone();
+    let mut params = compiled.params;
     params.push(rusqlite::types::Value::Integer(page.limit));
     params.push(rusqlite::types::Value::Integer(page.offset));
     let ids = conn
@@ -667,30 +705,15 @@ fn replace_with_sorted_tag_set(song: &mut serde_json::Value) {
                 .join(",")
         })
     });
-    let playlists_csv = song.get("playlists").and_then(|v| {
-        v.as_array().map(|arr| {
-            arr.iter()
-                .filter_map(|p| {
-                    let id = p.get("id")?.as_i64()?;
-                    let name = p.get("name")?.as_str()?;
-                    Some(format!("{}:{}", id, name))
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        })
-    });
-    let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlists_csv.as_deref());
+    let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlist_names(song));
     let mut sorted_tags: Vec<String> = tag_set.into_iter().collect();
     sorted_tags.sort();
-    song.as_object_mut().unwrap().insert(
-        "tags".into(),
-        serde_json::Value::Array(
-            sorted_tags
-                .into_iter()
-                .map(serde_json::Value::String)
-                .collect(),
-        ),
-    );
+    song["tags"] = sorted_tags.into();
+}
+
+/// The names of the playlists a serialized song is in.
+fn playlist_names(song: &serde_json::Value) -> impl Iterator<Item = &str> {
+    song["playlists"].as_array().into_iter().flatten().filter_map(|p| p["name"].as_str())
 }
 
 /// The original in-memory filter path: every row is materialized and the AST
@@ -717,20 +740,7 @@ pub(crate) fn filter_songs_in_memory(conn: &Connection, query: &str) -> Result<V
                     .join(",")
             })
         });
-        let playlists_csv = song.get("playlists").and_then(|v| {
-            v.as_array().map(|arr| {
-                arr.iter()
-                    .filter_map(|p| {
-                        let id = p.get("id")?.as_i64()?;
-                        let name = p.get("name")?.as_str()?;
-                        Some(format!("{}:{}", id, name))
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",")
-            })
-        });
-
-        let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlists_csv.as_deref());
+        let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlist_names(&song));
 
         if filter::evaluate(&expr, &quoted_tags, &tag_set) {
             // Replace tags with sorted set (filter-specific behavior)
@@ -767,67 +777,43 @@ pub(crate) fn filter_songs_in_memory(conn: &Connection, query: &str) -> Result<V
     Ok(results)
 }
 
-/// Backfill file_format from file_path extension.
-/// Mirrors Python init_db() backfill logic.
-pub fn backfill_file_format(conn: &Connection) -> Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT id, file_path FROM songs WHERE file_format IS NULL AND file_path IS NOT NULL",
-    )?;
-    let rows: Vec<(i64, String)> = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    for (id, path) in &rows {
-        if let Some(ext) = std::path::Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-        {
-            let ext_lower = ext.to_lowercase();
-            conn.execute(
-                "UPDATE songs SET file_format = ?1 WHERE id = ?2",
-                rusqlite::params![ext_lower, id],
-            )?;
-        }
-    }
-    Ok(())
-}
-
 // ── Playlist queries ────────────────────────────────────────────────────
 
 /// Row constants for PLAYLIST_SONG_SELECT columns.
 /// Must match the column order exactly.
-#[allow(dead_code)]
+#[expect(dead_code, reason = "the whole row is named, not all of it is read by name")]
 mod pl_col {
-    pub const ID: usize = 0;
-    pub const TITLE: usize = 1;
-    pub const ARTIST: usize = 2;
-    pub const ALBUM: usize = 3;
-    pub const DURATION: usize = 4;
-    pub const FILE_PATH: usize = 5;
-    pub const FILE_FORMAT: usize = 6;
-    pub const ALBUM_ART_PATH: usize = 7;
-    pub const SOURCE: usize = 8;
-    pub const BITRATE: usize = 9;
-    pub const SAMPLE_RATE: usize = 10;
-    pub const BIT_DEPTH: usize = 11;
-    pub const FILE_SIZE: usize = 12;
-    pub const WAVEFORM_PEAKS: usize = 13;
-    pub const DOMINANT_COLOR: usize = 14;
-    pub const DOMINANT_COLOR_2: usize = 15;
-    pub const REPLAYGAIN_TRACK_GAIN: usize = 16;
-    pub const REPLAYGAIN_TRACK_PEAK: usize = 17;
-    pub const REPLAYGAIN_ALBUM_GAIN: usize = 18;
-    pub const REPLAYGAIN_ALBUM_PEAK: usize = 19;
-    pub const ARTISTS: usize = 20;
-    pub const FEATURED_ARTISTS: usize = 21;
-    pub const STREAM_URL: usize = 22;
-    pub const STREAM_URL_EXPIRES_AT: usize = 23;
-    pub const ARTWORK_URL: usize = 24;
-    pub const TAGS: usize = 25;
-    pub const START_TIME_MS: usize = 26;
-    pub const END_TIME_MS: usize = 27;
-    pub const POSITION: usize = 28;
+    pub(crate) const ID: usize = 0;
+    pub(crate) const TITLE: usize = 1;
+    pub(crate) const ARTIST: usize = 2;
+    pub(crate) const ALBUM: usize = 3;
+    pub(crate) const DURATION: usize = 4;
+    pub(crate) const FILE_PATH: usize = 5;
+    pub(crate) const FILE_FORMAT: usize = 6;
+    pub(crate) const ALBUM_ART_PATH: usize = 7;
+    pub(crate) const SOURCE: usize = 8;
+    pub(crate) const BITRATE: usize = 9;
+    pub(crate) const SAMPLE_RATE: usize = 10;
+    pub(crate) const BIT_DEPTH: usize = 11;
+    pub(crate) const FILE_SIZE: usize = 12;
+    pub(crate) const WAVEFORM_PEAKS: usize = 13;
+    pub(crate) const DOMINANT_COLOR: usize = 14;
+    pub(crate) const DOMINANT_COLOR_2: usize = 15;
+    pub(crate) const REPLAYGAIN_TRACK_GAIN: usize = 16;
+    pub(crate) const REPLAYGAIN_TRACK_PEAK: usize = 17;
+    pub(crate) const REPLAYGAIN_ALBUM_GAIN: usize = 18;
+    pub(crate) const REPLAYGAIN_ALBUM_PEAK: usize = 19;
+    pub(crate) const ARTISTS: usize = 20;
+    pub(crate) const FEATURED_ARTISTS: usize = 21;
+    pub(crate) const STREAM_URL: usize = 22;
+    pub(crate) const STREAM_URL_EXPIRES_AT: usize = 23;
+    pub(crate) const ARTWORK_URL: usize = 24;
+    pub(crate) const TAGS: usize = 25;
+    pub(crate) const START_TIME_MS: usize = 26;
+    pub(crate) const END_TIME_MS: usize = 27;
+    pub(crate) const POSITION: usize = 28;
     /// First of the v2.1 fields appended by `push_v21_fields`.
-    pub const V21_FIELDS: usize = 29;
+    pub(crate) const V21_FIELDS: usize = 29;
 }
 
 /// SELECT for songs within a playlist context.
@@ -848,7 +834,7 @@ SELECT
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
     s.user_edits IS NOT NULL AS edited,
-    s.missing_since IS NOT NULL AS missing,
+    CASE WHEN s.missing_since IS NULL THEN 0 WHEN s.missing_since = 'heard' THEN s.external_id ELSE 1 END AS missing,
     s.album_tag AS album_tag
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
@@ -944,8 +930,9 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
          p.crossfade_enabled, p.crossfade_duration_s, \
          COUNT(ps.song_id) AS song_count, \
          p.dominant_color, p.dominant_color_2, p.created_at, p.updated_at, p.crossfade_curve, \
-         (SELECT COUNT(*) FROM playlist_missing m WHERE m.playlist_id = p.id) \
-         FROM playlists p LEFT JOIN playlist_songs ps ON p.id = ps.playlist_id \
+         (SELECT COUNT(*) FROM playlist_missing m WHERE m.playlist_id = p.id), \
+         COUNT(o.song_id) \
+         FROM playlists p LEFT JOIN playlist_songs ps ON p.id = ps.playlist_id LEFT JOIN sought o ON o.song_id = ps.song_id \
          WHERE p.id NOT IN (SELECT playlist_id FROM smart_playlist_definitions) \
          GROUP BY p.id ORDER BY p.name ASC",
     )?;
@@ -965,10 +952,12 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
             &row.get::<_, String>(11)?,
             row.get::<_, Option<String>>(12)?.as_deref(),
         );
-        // there only for a playlist that waits for songs
-        let waiting: i64 = row.get(13)?;
-        if waiting > 0 {
-            playlist["waiting_count"] = waiting.into();
+        // there only for a playlist that waits for songs, or has some that a source plays
+        for (key, at) in [("waiting_count", 13), ("sought_count", 14)] {
+            let count: i64 = row.get(at)?;
+            if count > 0 {
+                playlist[key] = count.into();
+            }
         }
         Ok(playlist)
     })?;
@@ -1074,7 +1063,7 @@ pub fn create_playlist(
 }
 
 /// Update a playlist. Returns Ok(true) if updated, Ok(false) if not found.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
 pub fn update_playlist(
     conn: &Connection,
     playlist_id: i64,
@@ -1165,7 +1154,10 @@ pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<bool, Play
     if is_smart_playlist(conn, playlist_id)? {
         return Err(PlaylistError::IsSmart);
     }
-    let affected = conn.execute("DELETE FROM playlists WHERE id = ?1", [playlist_id])?;
+    let tx = crate::db::write_tx(conn)?;
+    super::sought::go_with(&tx, playlist_id)?;
+    let affected = tx.execute("DELETE FROM playlists WHERE id = ?1", [playlist_id])?;
+    tx.commit()?;
     Ok(affected > 0)
 }
 
@@ -1534,6 +1526,36 @@ pub struct ImportSong {
     pub mbid: Option<String>,
     /// Where it starts and ends in the playlist, in ms; 0 for the song's own.
     pub trim: (i64, i64),
+    pub facts: Facts,
+}
+
+/// What some lists say of a song beside what it is known by.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Facts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_artist: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disc: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<i64>,
+}
+
+impl From<crate::csv_list::Entry> for ImportSong {
+    fn from(e: crate::csv_list::Entry) -> Self {
+        ImportSong {
+            title: e.title,
+            artist: e.artist,
+            album: e.album,
+            duration: e.duration,
+            isrc: e.isrc,
+            mbid: e.mbid,
+            facts: e.facts,
+            ..Default::default()
+        }
+    }
 }
 
 /// What became of a list that was brought in.
@@ -1546,6 +1568,10 @@ pub struct Imported {
     pub unmatched: Vec<String>,
     /// How many of them have a song that may be theirs.
     pub unsure: usize,
+    /// How many of them a source plays.
+    pub outside: usize,
+    /// What [`super::brought_in::take_back`] knows the playlist by, as long as nobody changes it.
+    pub stamp: String,
 }
 
 /// The trim as this song can be played with it, or none: a playlist file may
@@ -1558,8 +1584,29 @@ pub(super) fn fitting_trim((start, end): (i64, i64), duration: Option<i64>) -> (
     if start < 0 || end < 0 || last.is_some_and(|last| start >= last) { (0, 0) } else { (start, end) }
 }
 
+/// How many songs of each list [`import_playlist`] would find in the library now.
+pub fn look_at_lists(conn: &Connection, lists: &[Vec<ImportSong>]) -> Result<Vec<usize>> {
+    use super::matching::{Found, Matcher};
+    let matcher = Matcher::new(conn, &lists.concat())?;
+    let here = lists.iter().map(|songs| {
+        let mut seen = std::collections::HashSet::new();
+        for song in songs {
+            if let Found::Certain(id) = matcher.find(song, &[], &seen, true) {
+                seen.insert(id);
+            }
+        }
+        seen.len()
+    });
+    Ok(here.collect())
+}
+
+/// Whether there is a playlist of this name.
+pub fn playlist_named(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM playlists WHERE name = ?1)", [name], |r| r.get(0))
+}
+
 /// Import: create a playlist with the songs its lines certainly mean. The other lines wait at their places.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
 pub fn import_playlist(
     conn: &Connection,
     name: &str,
@@ -1580,9 +1627,11 @@ pub fn import_playlist(
     let mut places = Vec::with_capacity(songs.len());
     let mut unmatched = Vec::new();
     let mut unsure = 0;
+    let mut told = Vec::new();
     for song in songs.iter().filter(|s| s.file_path.is_some() || !s.title.is_empty()) {
         let found = matcher.find(song, &[], &seen, true);
         if let Found::Certain(id) = found {
+            told.push((id, &song.facts));
             if seen.insert(id) {
                 places.push(Place::Song(id, song.trim));
             }
@@ -1597,12 +1646,7 @@ pub fn import_playlist(
     let mut final_name = name.trim().to_string();
     let mut suffix = 1i64;
     loop {
-        let exists: bool = conn.query_row(
-            "SELECT COUNT(*) FROM playlists WHERE name = ?1",
-            [&final_name],
-            |r| r.get::<_, i64>(0),
-        )? > 0;
-        if !exists {
+        if !playlist_named(conn, &final_name)? {
             break;
         }
         final_name = format!("{} ({})", name.trim(), suffix);
@@ -1611,7 +1655,7 @@ pub fn import_playlist(
 
     let now = chrono_now();
     // thousands of rows, each on its own, would each wait for the disk
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     tx.execute(
         "INSERT INTO playlists (name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
@@ -1633,22 +1677,22 @@ pub fn import_playlist(
             Place::Waiting(song) => super::waiting::add(&tx, playlist_id, pos as i64, song, &now)?,
         }
     }
-
-    tx.commit()?;
-    Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure })
-}
-
-/// Get the playlist id + image_url for a given playlist.
-pub fn get_playlist_image_url(
-    conn: &Connection,
-    playlist_id: i64,
-) -> Result<Option<(Option<String>,)>> {
-    let mut stmt = conn.prepare("SELECT image_url FROM playlists WHERE id = ?1")?;
-    let mut rows = stmt.query_map([playlist_id], |row| Ok((row.get::<_, Option<String>>(0)?,)))?;
-    match rows.next() {
-        Some(r) => Ok(Some(r?)),
-        None => Ok(None),
+    {
+        // a song without a file knows only what lists say of it
+        let mut learn = tx.prepare(
+            "UPDATE songs SET album_artist = COALESCE(album_artist, ?2), year = COALESCE(year, ?3), \
+             disc_number = COALESCE(disc_number, ?4), track_number = COALESCE(track_number, ?5) \
+             WHERE id = ?1 AND id IN (SELECT song_id FROM sought)",
+        )?;
+        for (id, facts) in told.into_iter().filter(|(_, facts)| **facts != Facts::default()) {
+            learn.execute(rusqlite::params![id, facts.album_artist, facts.year, facts.disc, facts.track])?;
+        }
     }
+    let outside = super::sought::take_in(&tx)?;
+
+    let stamp = super::brought_in::stamp(&tx, playlist_id)?;
+    tx.commit()?;
+    Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure, outside, stamp })
 }
 
 /// Update only dominant_color + dominant_color_2 for a playlist (backfill helper).
@@ -1696,9 +1740,7 @@ fn build_folder_json(
             na.cmp(&nb)
         });
         if !subs.is_empty() {
-            item.as_object_mut()
-                .unwrap()
-                .insert("subfolders".to_string(), serde_json::Value::Array(subs));
+            item["subfolders"] = subs.into();
         }
     }
 
@@ -1849,7 +1891,7 @@ fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
 
 /// List songs within a specific folder path.
 /// Returns `(songs, total)`. Songs serialized WITHOUT peaks (list payload).
-/// The column is normalized so that backslash-stored and leading-slash-less paths match (Python parity).
+/// The column is normalized so that backslash-stored and leading-slash-less paths match.
 pub fn list_folder_songs(
     conn: &Connection,
     path: &str,
@@ -1906,6 +1948,8 @@ struct AlbumMember {
     served: Option<(String, String)>,
 }
 
+const VARIOUS: &str = "Various Artists";
+
 /// The artist of a song without those featured on it: "A feat. B" and "A (ft. B)" are by A.
 fn main_artist(artist: &str) -> &str {
     let lower = artist.to_ascii_lowercase();
@@ -1931,23 +1975,23 @@ fn album_place(file_path: Option<&str>, source: &str, external_id: Option<&str>)
 }
 
 /// The albums of the library, or those of one name. This alone says which songs are one album:
-/// - songs with an album artist: by album name and that artist;
+/// - songs with an album artist: by album name and that artist. "A, B" is the album of "A": a source names the words'
+///   writer with one song of a film and not with the next;
 /// - songs without one: those of one album name in one folder. Their artist is the one they all have (featured artists
-///   aside), else "Various Artists". Where the folder's songs of that name that do have an album artist all name the
+///   aside), or whom they all name first, else "Various Artists". Where the folder's songs of that name that do have an album artist all name the
 ///   same one, they join it;
-/// - songs released from a film (`album_tag`): their album artist is that of the single, so it counts only if a person
+/// - songs released from a film (`of_film`): their album artist is that of the single, so it counts only if a person
 ///   typed it. The others join the songs of that very album in their folder, else they are one album wherever they lie;
-/// - songs without an album: by their artist.
+/// - songs without an album: by their artist, featured artists aside.
 ///
 /// With `gone`, songs marked missing count too.
 fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album>> {
     let mut stmt = conn.prepare(
         "SELECT id, COALESCE(album, 'Unknown Album'), artist, \
-         CASE WHEN album_tag IS NULL OR json_type(user_edits, '$.album_artist') IS NOT NULL \
-              THEN NULLIF(album_artist, '') END, file_path, source, \
+         json_type(user_edits, '$.album_artist') IS NOT NULL, file_path, source, \
          COALESCE(duration, 0), NULLIF(album_art_path, ''), dominant_color, COALESCE(album, '') <> '', \
-         external_id, CASE WHEN source LIKE 'server:%' THEN artwork_url END, NULLIF(album_artist, ''), \
-         album_tag IS NOT NULL, NULLIF(CAST(year AS INTEGER), 0), created_at \
+         external_id, CASE WHEN source LIKE 'server:%' OR source LIKE 'addon:%' THEN artwork_url END, NULLIF(album_artist, ''), \
+         album_tag, NULLIF(CAST(year AS INTEGER), 0), created_at \
          FROM songs WHERE (?2 OR missing_since IS NULL) AND (?1 IS NULL OR COALESCE(album, 'Unknown Album') = ?1) ORDER BY id",
     )?;
     let mut rows = stmt.query(rusqlite::params![only, gone])?;
@@ -1958,12 +2002,15 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
     let mut singles: HashMap<(String, String), Vec<AlbumMember>> = HashMap::new();
     while let Some(row) = rows.next()? {
         let name: String = row.get(1)?;
-        let album_artist: Option<String> = row.get(3)?;
+        let from_film = row.get::<_, Option<String>>(13)?.is_some_and(|tag| crate::album_name::of_film(&tag).is_some());
+        let of_album: Option<String> = row.get(12)?;
+        let typed: bool = row.get(3)?;
+        let album_artist = of_album.clone().filter(|_| typed || !from_film);
         let source: String = row.get(5)?;
         let member = AlbumMember {
             id: row.get(0)?,
             artist: row.get(2)?,
-            album_artist: row.get(12)?,
+            album_artist: of_album,
             duration: row.get(6)?,
             cover: row.get(7)?,
             color: row.get(8)?,
@@ -1972,7 +2019,6 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
             served: row.get::<_, Option<String>>(11)?.map(|url| (source.clone(), url)),
         };
         let has_album: bool = row.get(9)?;
-        let from_film: bool = row.get(13)?;
         let place = || -> rusqlite::Result<String> {
             let (path, id): (Option<String>, Option<String>) = (row.get(4)?, row.get(10)?);
             Ok(album_place(path.as_deref(), &source, id.as_deref()))
@@ -1986,7 +2032,7 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
             }
             None if from_film => singles.entry((name, place()?)).or_default().push(member),
             None if has_album => unnamed.entry((name, place()?)).or_default().push(member),
-            None => found.entry((name, member.artist.clone())).or_default().push(member),
+            None => found.entry((name, main_artist(&member.artist).to_string())).or_default().push(member),
         }
     }
     let mut films: HashMap<String, Vec<AlbumMember>> = HashMap::new();
@@ -1998,8 +2044,14 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
         }
     }
     let common_artist = |songs: &[AlbumMember]| {
-        let one = songs.first().map(|first| main_artist(&first.artist));
-        one.filter(|one| songs.iter().all(|s| main_artist(&s.artist) == *one)).unwrap_or("Various Artists").to_string()
+        let Some(one) = songs.first().map(|song| main_artist(&song.artist)) else { return VARIOUS.to_string() };
+        if songs.iter().all(|s| main_artist(&s.artist) == one) {
+            return one.to_string();
+        }
+        // the album of Ava, who sings one of its songs with Ben
+        let alone = |artist: &str| cut(artist).into_iter().next().unwrap_or_default();
+        let first = alone(one);
+        if songs.iter().all(|s| alone(&s.artist) == first) { first } else { VARIOUS.to_string() }
     };
     for (name, songs) in films {
         found.entry((name, common_artist(&songs))).or_default().extend(songs);
@@ -2012,6 +2064,17 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
         let artist = artist.unwrap_or_else(|| common_artist(&songs));
         // two folders that come to the same name and artist are one tile: nothing could tell them apart
         found.entry((key.0, artist)).or_default().extend(songs);
+    }
+    // in order of the artist, so "A" stands before "A, B"
+    let keys: Vec<(String, String)> = found.keys().cloned().collect();
+    for (at, (name, artist)) in keys.iter().enumerate() {
+        let of_name = keys[..at].iter().rev().take_while(|(n, _)| n == name);
+        let first = of_name.filter(|(_, a)| artist.strip_prefix(a.as_str()).is_some_and(|more| more.starts_with(", "))).last();
+        if let Some(first) = first
+            && let Some(songs) = found.remove(&keys[at])
+        {
+            found.entry(first.clone()).or_default().extend(songs);
+        }
     }
     let mut albums: Vec<Album> = found
         .into_iter()
@@ -2069,7 +2132,7 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
                 "year": album.songs.iter().filter_map(|s| s.year).max(),
                 "added": album.songs.iter().filter_map(|s| s.added.as_ref()).max(),
             });
-            // an album of the user's server without a file's cover has the server's
+            // an album without a file's cover has the one of the server or the source its songs are from
             let served = album.songs.iter().find_map(|s| s.served.as_ref());
             if let Some((source, artwork_url)) = served.filter(|_| shown["cover_art_path"].is_null()) {
                 shown["source"] = source.as_str().into();
@@ -2116,12 +2179,11 @@ pub fn get_album_songs(
 
 /// Current UTC time in ISO format.
 /// Uses Howard Hinnant's `days_from_civil` inverse algorithm for correct
-/// year/month/day conversion from epoch days. Matches Python's
-/// `datetime.now(timezone.utc).isoformat()` shape.
+/// year/month/day conversion from epoch days.
 pub fn chrono_now() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap();
+        .expect("the clock is past 1970");
     let secs = now.as_secs();
     let days = (secs / 86400) as i64;
     let time_of_day = secs % 86400;
@@ -2151,13 +2213,12 @@ pub fn chrono_now() -> String {
 }
 
 /// Addon-specific timestamp: second-precision with Z suffix.
-/// Matches Python's datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").
 /// Used by addon queries (insert_addon, update_addon_success/failure, expires_at).
 /// Do NOT use for song timestamps — those use chrono_now() (micros+offset).
 pub fn chrono_now_z() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap();
+        .expect("the clock is past 1970");
     let secs = now.as_secs();
     let days = (secs / 86400) as i64;
     let time_of_day = secs % 86400;
@@ -2221,6 +2282,52 @@ pub fn insert_addon(
         rusqlite::params![id, base_url, name, version, manifest_json, now, now],
     )?;
     Ok(())
+}
+
+/// The row of a source Aurora brings along: new and switched off, or as this version names it.
+pub fn settle_source(
+    conn: &Connection,
+    id: &str,
+    base_url: &str,
+    name: &str,
+    version: &str,
+    manifest_json: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO addons (id, base_url, name, version, manifest_json, enabled, added_at, fail_count) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, 0) \
+         ON CONFLICT DO UPDATE SET name = excluded.name, version = excluded.version, manifest_json = excluded.manifest_json \
+         WHERE addons.base_url = excluded.base_url",
+        rusqlite::params![id, base_url, name, version, manifest_json, chrono_now_z()],
+    )?;
+    Ok(())
+}
+
+/// Takes the sources out of the list that are not among `places`; `begins` is how the place of every source begins.
+pub fn keep_sources(conn: &Connection, begins: &str, places: &[String]) -> Result<()> {
+    let places = serde_json::to_string(places)?;
+    conn.execute(
+        "DELETE FROM addons WHERE substr(base_url, 1, length(?1)) = ?1 AND base_url NOT IN (SELECT value FROM json_each(?2))",
+        [begins, &places],
+    )?;
+    Ok(())
+}
+
+/// Which of an add-on's tracks are in the library: song ids by the add-on's own.
+pub fn saved_tracks(
+    conn: &Connection,
+    addon_id: &str,
+    external_ids: &[&str],
+) -> Result<std::collections::HashMap<String, i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM songs WHERE source = ?1 AND external_id = ?2 AND missing_since IS NOT 'heard'")?;
+    let source = format!("addon:{addon_id}");
+    let mut saved = std::collections::HashMap::new();
+    for external_id in external_ids {
+        if let Some(id) = stmt.query_row([source.as_str(), *external_id], |row| row.get(0)).optional()? {
+            saved.insert(external_id.to_string(), id);
+        }
+    }
+    Ok(saved)
 }
 
 /// List all addons. Returns JSON array.
@@ -2322,7 +2429,7 @@ pub fn update_addon_failure(conn: &Connection, addon_id: &str) -> Result<()> {
 }
 
 /// Save an addon track as a song. Returns Ok(song_id) or Err on duplicate.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
 pub fn save_addon_track(
     conn: &Connection,
     addon_id: &str,
@@ -2338,25 +2445,22 @@ pub fn save_addon_track(
     let now = chrono_now();
     let source = format!("addon:{addon_id}");
 
-    // Check duplicate
-    let exists: bool = conn.query_row(
-        "SELECT COUNT(*) FROM songs WHERE source = ?1 AND external_id = ?2",
-        rusqlite::params![source, external_id],
-        |r| r.get::<_, i64>(0),
-    )? > 0;
-    if exists {
-        return Err(anyhow::anyhow!("duplicate_addon_track"));
+    if let Some((id, only_heard)) = at_source(conn, &source, external_id)? {
+        if !only_heard {
+            return Err(anyhow::anyhow!("duplicate_addon_track"));
+        }
+        // it comes into the library with the plays it has
+        conn.execute("UPDATE songs SET missing_since = NULL, created_at = ?2, updated_at = ?2 WHERE id = ?1", rusqlite::params![id, now])?;
+        return Ok(id);
     }
 
     // Default expiry: 1 hour from now if not provided
     let expires_at = stream_url_expires_at
         .map(|s| s.to_string())
         .unwrap_or_else(|| {
-            // Parse stream_url_expires_at or use now + 3600s
-            // For simplicity, compute from now
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .expect("the clock is past 1970")
                 .as_secs()
                 + 3600;
             let days = (ts / 86400) as i64;
@@ -2401,9 +2505,55 @@ pub fn save_addon_track(
     Ok(conn.last_insert_rowid())
 }
 
+/// The song a source calls `external_id`, and whether it was only heard.
+fn at_source(conn: &Connection, source: &str, external_id: &str) -> rusqlite::Result<Option<(i64, bool)>> {
+    conn.query_row(
+        "SELECT id, missing_since IS ?3 FROM songs WHERE source = ?1 AND external_id = ?2 ORDER BY missing_since IS NOT NULL, id LIMIT 1",
+        rusqlite::params![source, external_id, ONLY_HEARD],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+}
+
+/// A song that plays from a source and is in no library.
+pub struct HeardSong<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: Option<&'a str>,
+    pub duration: Option<i64>,
+    pub external_id: &'a str,
+    pub artwork_url: Option<&'a str>,
+}
+
+/// The id under which the history knows a song that is heard from a source. One that is in the library is that one.
+pub fn song_heard(conn: &Connection, addon_id: &str, song: &HeardSong) -> Result<i64> {
+    let source = format!("addon:{addon_id}");
+    if let Some((id, _)) = at_source(conn, &source, song.external_id)? {
+        return Ok(id);
+    }
+    let who = crate::scanner::artists::credit(song.artist);
+    conn.execute(
+        "INSERT INTO songs (title, artist, artists, album, duration, source, external_id, artwork_url, missing_since, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, aurora_album(?4), ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+        rusqlite::params![
+            song.title,
+            who.shown,
+            serde_json::to_string(&who.each)?,
+            song.album,
+            song.duration,
+            source,
+            song.external_id,
+            song.artwork_url,
+            ONLY_HEARD,
+            chrono_now()
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
 /// Get song info needed for stream resolution.
 /// Returns (file_path, stream_url, stream_url_expires_at, source, external_id).
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "one for each column")]
 pub fn get_song_resolve_info(
     conn: &Connection,
     song_id: i64,
@@ -2505,7 +2655,7 @@ pub fn insert_watched_folder(conn: &Connection, path: &str) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
-/// Check if a watched folder exists by ID.
+/// Whether the folders in a watched folder get playlists.
 pub fn set_watched_folder_playlists(conn: &Connection, folder_id: i64, wanted: bool) -> Result<()> {
     conn.execute(
         "UPDATE watched_folders SET folder_playlists = ?1 WHERE id = ?2",
@@ -2888,6 +3038,40 @@ mod tests {
     }
 
     #[test]
+    fn an_album_of_songs_from_youtube_has_the_picture_of_one_of_them() {
+        let conn = test_db();
+        conn.execute_batch(
+            "INSERT INTO songs (id, title, artist, album, source, external_id, artwork_url, created_at, updated_at) VALUES
+               (1, 'One', 'A', 'Harbor', 'addon:youtube', 'x', NULL, '', ''),
+               (2, 'Two', 'A', 'Harbor', 'addon:youtube', 'y', 'https://pictures.test/harbor.jpg', '', '')",
+        )
+        .unwrap();
+        let (albums, _) = list_albums(&conn).unwrap();
+        assert_eq!((&albums[0]["source"], &albums[0]["artwork_url"]), (&"addon:youtube".into(), &"https://pictures.test/harbor.jpg".into()));
+    }
+
+    #[test]
+    fn a_soundtrack_is_one_album_whatever_else_its_songs_say() {
+        let conn = test_db();
+        conn.execute_batch(
+            r#"INSERT INTO songs (id, title, artist, album, album_tag, album_artist, source, external_id, created_at, updated_at) VALUES
+               (1, 'One', 'X', 'Harbor', NULL, 'Mira', 'addon:youtube', 'a', '', ''),
+               (2, 'Two', 'Y', 'Harbor', 'Harbor (Original Motion Picture Soundtrack)', 'Mira', 'addon:youtube', 'b', '', ''),
+               (3, 'Three', 'Z', 'Harbor', NULL, 'Mira, Ola', 'addon:youtube', 'c', '', ''),
+               (4, 'Four', 'Z', 'Harbor', 'Four (From "Harbor")', 'Z', 'addon:youtube', 'd', '', ''),
+               (5, 'Five', 'Miraculous', 'Harbor', NULL, 'Miraculous', 'addon:youtube', 'e', '', '')"#,
+        )
+        .unwrap();
+        let found: Vec<(String, Vec<i64>)> = albums(&conn, None, false)
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.artist, a.songs.iter().map(|s| s.id).collect()))
+            .collect();
+        // a single of a film joins where one album alone has its name
+        assert_eq!(found, [("Mira".into(), vec![1, 2, 3]), ("Miraculous".into(), vec![5]), ("Z".into(), vec![4])]);
+    }
+
+    #[test]
     fn test_folder_tree_unix_paths() {
         let conn = test_db();
         insert_song(&conn, 1, "/music/rock/song1.mp3");
@@ -2909,7 +3093,7 @@ mod tests {
     #[test]
     fn test_folder_tree_windows_backslash_paths() {
         let conn = test_db();
-        // Simulate paths stored with backslashes (old Python scanner format)
+        // Simulate paths stored with backslashes
         insert_song(&conn, 1, r"D:\music\rock\song1.mp3");
         insert_song(&conn, 2, r"D:\music\anime\song2.mp3");
 
@@ -3093,45 +3277,6 @@ mod tests {
         assert_eq!(songs2.len(), 2);
     }
 
-    // ── F2: frozen updated_at semantics ───────────────────────────────
-
-    #[test]
-    fn test_increment_play_count_preserves_updated_at() {
-        let conn = test_db();
-        conn.execute(
-            "INSERT INTO songs (id, title, artist, file_path, created_at, updated_at) \
-             VALUES (1, 'Frozen', 'Artist', '/music/frozen.mp3', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
-            [],
-        )
-        .unwrap();
-
-        // Record the original updated_at
-        let before: String = conn
-            .query_row("SELECT updated_at FROM songs WHERE id = 1", [], |r| r.get(0))
-            .unwrap();
-
-        // Play the song
-        let result = increment_play_count(&conn, 1).unwrap();
-        assert!(result.is_some(), "song must exist");
-
-        // Verify updated_at is UNCHANGED — plays are not metadata edits
-        let after: String = conn
-            .query_row("SELECT updated_at FROM songs WHERE id = 1", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(before, after, "updated_at must not change on play");
-
-        // Verify play stats DID change
-        let (pc, lpa): (i64, Option<String>) = conn
-            .query_row(
-                "SELECT play_count, last_played_at FROM aurora_ext WHERE song_id = 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(pc, 1, "play_count must be 1");
-        assert!(lpa.is_some(), "last_played_at must be set");
-    }
-
     /// A server's song has no file. A row that names one all the same is still
     /// not part of any folder.
     #[test]
@@ -3180,7 +3325,11 @@ mod tests {
             ("οδος", vec![6]),
             ("οδοσ", vec![6]),
             ("0% É", vec![7]),
-            ("_té", vec![]),
+            ("_été", vec![1, 7]),
+            ("_", vec![]),
+            // an accent left out, and two words in any order
+            ("ete", vec![1, 7]),
+            ("ete 50", vec![7]),
             ("%", vec![7]),
             ("song", vec![2, 3, 4, 5]),
         ] {

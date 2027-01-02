@@ -1,6 +1,8 @@
 import { useRef, useState } from "react"
 import { TagImportDialog, type TagImportPreview } from "@/components/tags/TagImportDialog"
+import { onAndroid } from "@/lib/android"
 import { api } from "@/lib/api"
+import { saveFile } from "@/lib/saveFile"
 import { toast } from "@/lib/toast"
 import { useSongStore } from "@/stores/songStore"
 import { useTagStore } from "@/stores/tagStore"
@@ -20,12 +22,7 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
     setBusy(true)
     try {
       const data = await api.get<{ exported_at?: string }>("/tags/export")
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }))
-      const a = Object.assign(document.createElement("a"), { href: url, download: `aurora-tags-${(data.exported_at ?? new Date().toISOString()).slice(0, 10)}.json` })
-      document.body.append(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(url)
+      await saveFile(`aurora-tags-${(data.exported_at ?? new Date().toISOString()).slice(0, 10)}.json`, new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }))
     } catch (e) {
       toast.error(saying(e, "The tags could not be saved"))
     } finally {
@@ -66,7 +63,7 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
   return {
     settings: [
       {
-        id: "tags-save", group: "folders", more: true, name: "Save your tags to a file", line: "For a new computer, or to be safe.", words: "export backup portable",
+        id: "tags-save", group: "folders", more: true, name: "Save your tags to a file", line: "For another device, or to be safe.", words: "export backup portable",
         control: <Action busy={busy} onClick={() => void save()}>Save</Action>, press: () => void save(),
       },
       {
@@ -76,7 +73,7 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
     ],
     dialogs: (
       <>
-        <input ref={input} type="file" accept=".json,application/json" className="hidden" onChange={read} />
+        <input ref={input} type="file" accept={onAndroid ? undefined : ".json,application/json"} className="hidden" onChange={read} />
         <TagImportDialog open={file !== null} preview={file?.preview ?? null} applying={applying} onApply={() => void apply()} onCancel={() => setFile(null)} />
       </>
     ),

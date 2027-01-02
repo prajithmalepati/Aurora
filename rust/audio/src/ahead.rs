@@ -101,7 +101,7 @@ pub(crate) struct Ring {
 
 impl Ring {
     /// To be made on the thread that writes.
-    pub fn new(channels: ChannelCount, rate: SampleRate, stopped: Arc<AtomicBool>) -> Self {
+    pub(crate) fn new(channels: ChannelCount, rate: SampleRate, stopped: Arc<AtomicBool>) -> Self {
         let frame = usize::from(channels.get());
         let frames = (AHEAD_SECS * f64::from(rate.get())) as usize;
         // whole frames, and whole frames in each of the parts
@@ -125,7 +125,7 @@ impl Ring {
     }
 
     /// Samples written and not yet heard.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         let read = self.read.load(Ordering::Acquire);
         (self.written.load(Ordering::Acquire).saturating_sub(read)) as usize
     }
@@ -135,14 +135,14 @@ impl Ring {
     }
 
     /// Writer only, and only while it is not full.
-    pub fn push(&self, sample: f32) {
+    pub(crate) fn push(&self, sample: f32) {
         let written = self.written.load(Ordering::Relaxed);
         self.slot(written).store(sample.to_bits(), Ordering::Relaxed);
         self.written.store(written + 1, Ordering::Release);
     }
 
     /// Writer only: the song is over, or cannot be read any further.
-    pub fn complete(&self, failed: bool) {
+    pub(crate) fn complete(&self, failed: bool) {
         while !self.written.load(Ordering::Relaxed).is_multiple_of(self.channels.get().into()) {
             if self.is_full() {
                 break;
@@ -154,7 +154,7 @@ impl Ring {
     }
 
     /// Reader only, and only while there is something.
-    pub fn pop(&self) -> f32 {
+    pub(crate) fn pop(&self) -> f32 {
         let read = self.read.load(Ordering::Relaxed);
         let sample = f32::from_bits(self.slot(read).load(Ordering::Relaxed));
         self.read.store(read + 1, Ordering::Release);
@@ -165,33 +165,33 @@ impl Ring {
     }
 
     /// Before asking for [`Ring::len`]: what is there afterwards is all there will be.
-    pub fn is_complete(&self) -> bool {
+    pub(crate) fn is_complete(&self) -> bool {
         self.complete.load(Ordering::Acquire)
     }
 
     /// Reader only: every sample was handed out. The writer passes the word on.
-    pub fn drain(&self) {
+    pub(crate) fn drain(&self) {
         self.drained.store(true, Ordering::Release);
         self.writer.unpark();
     }
 
     /// The song was heard to its end.
-    pub fn is_over(&self) -> bool {
+    pub(crate) fn is_over(&self) -> bool {
         self.drained.load(Ordering::Acquire) && !self.failed.load(Ordering::Relaxed)
     }
 
-    pub fn is_stopped(&self) -> bool {
+    pub(crate) fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::Relaxed)
     }
 
     /// There is enough to go on with for a moment.
-    pub fn has_some(&self) -> bool {
+    pub(crate) fn has_some(&self) -> bool {
         let second = f64::from(self.rate.get()) * f64::from(self.channels.get());
         self.is_complete() || self.len() >= ((FIRST_SECS * second) as usize).min(self.samples.len() / 2)
     }
 
     /// Seconds of the song handed out so far.
-    pub fn heard_secs(&self) -> f64 {
+    pub(crate) fn heard_secs(&self) -> f64 {
         self.read.load(Ordering::Relaxed) as f64
             / (f64::from(self.rate.get()) * f64::from(self.channels.get()))
     }
@@ -208,7 +208,7 @@ pub(crate) struct Leash {
 
 impl Leash {
     /// The thread decodes no further. If it has not said [`Command::Ready`] yet, it does so now.
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
         self.thread.unpark();
     }

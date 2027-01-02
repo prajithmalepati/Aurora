@@ -1,5 +1,5 @@
 import { Nothing } from "@/components/ui/Nothing"
-import { SidePanel } from "@/components/ui/SidePanel"
+import { SidePanel } from "@/components/layout/SidePanel"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"
@@ -15,7 +15,7 @@ import { onPressKeys } from "@/lib/pressKeys"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget, songsTarget } from "@/components/menu/targets"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import {
   DndContext,
   closestCenter,
@@ -95,7 +95,7 @@ function SortableQueueItem({
     >
       {/* Drag handle */}
       <span
-        className="absolute -left-5 grid h-7 w-7 place-items-center text-[var(--text-3)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
+        className="row-grip absolute -left-5 grid h-7 w-7 place-items-center text-[var(--text-3)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
         aria-label="Drag to reorder"
         {...attributes}
         {...listeners}
@@ -110,19 +110,19 @@ function SortableQueueItem({
           <p className="text-[13px] text-[var(--text)] truncate leading-tight">
             {song.title}
           </p>
-          <SourceMark source={song.source} />
+          <SourceMark song={song} />
         </div>
         <p className="text-[13px] text-[var(--text-2)] truncate">
           {displayArtist(song)}
         </p>
       </div>
 
-      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+      <span className="row-length text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
         {formatDuration(song.duration)}
       </span>
 
       {/* what can be done with a row takes the place of its length */}
-      <div className="absolute right-1 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-menu-open:opacity-100">
+      <div className="row-acts absolute right-1 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-menu-open:opacity-100">
       {/* Remove */}
       <button
         onClick={(e) => { e.stopPropagation(); onRemove() }}
@@ -325,7 +325,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             <p className="text-[14px] font-medium text-[var(--night-lit)] truncate">
                               {currentSong.title}
                             </p>
-                            <SourceMark source={currentSong.source} />
+                            <SourceMark song={currentSong} />
                           </div>
                           <p className="text-[13px] text-[var(--text-2)] truncate">
                             {displayArtist(currentSong)}
@@ -334,7 +334,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                         <div className="flex-shrink-0">
                           <Equalizer playing={isPlaying} />
                         </div>
-                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+                        <span className="row-length text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                           {formatDuration(currentSong.duration)}
                         </span>
                         <MoreButton
@@ -434,14 +434,14 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                     <p className="text-[13px] text-[var(--text)] truncate leading-tight">
                                       {song.title}
                                     </p>
-                                    <SourceMark source={song.source} />
+                                    <SourceMark song={song} />
                                   </div>
                                   <p className="text-[13px] text-[var(--text-2)] truncate">
                                     {displayArtist(song)}
                                   </p>
                                 </div>
 
-                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+                                <span className="row-length text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                                   {formatDuration(song.duration)}
                                 </span>
                                 <MoreButton

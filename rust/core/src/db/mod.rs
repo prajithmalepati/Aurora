@@ -6,22 +6,32 @@
 //! `open_and_migrate` writes a `<db>.pre-v6.bak` copy (`.pre-v6.2.bak`, … if
 //! that name is taken), which is the way back; a v6 file is copied to
 //! `<db>.pre-v7.bak` the same way, a v7 or v8 file to `<db>.pre-v9.bak`, a
-//! v9 file to `<db>.pre-v10.bak`, and a v10 file to `<db>.pre-v11.bak`.
+//! v9 file to `<db>.pre-v10.bak`, a v10 file to `<db>.pre-v11.bak`, a
+//! v11 file to `<db>.pre-v12.bak`, a v12 file to `<db>.pre-v13.bak`, and a
+//! v13 file to `<db>.pre-v14.bak`.
+#![expect(clippy::disallowed_methods, reason = "databases are opened here, and nowhere else")]
 
+pub mod brought_in;
 pub mod edits;
 pub mod first_covers;
+pub mod goes_with;
 pub mod history;
 pub mod kept;
 pub mod library_index;
+pub mod looking_back;
 pub mod lyrics;
 mod matching;
 mod migrations;
 mod path_finder;
 pub mod queries;
 pub mod scrobble;
+pub mod search;
 pub mod servers;
+pub mod sought;
 pub mod tag_io;
 pub mod tag_tidy;
+pub mod take_along;
+pub mod videos;
 pub mod waiting;
 
 use anyhow::{Context, Result};
@@ -94,17 +104,15 @@ fn is_current_backup(bak: &Path, library: &Connection, db_path: &Path, before: i
     check().unwrap_or(false)
 }
 
-/// Before an existing older database (v1–v10, or an unversioned file that
+/// Before an existing older database (any version before this one, or an unversioned file that
 /// already has tables) is upgraded, make sure a backup of it exists. A failed
 /// backup aborts the open: no backup, no migration.
 fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let before = match version {
         1..=5 => 6,
-        6 => 7,
-        7 | 8 => 9,
-        9 => 10,
-        10 => 11,
+        7 => 9,
+        old if (1..migrations::CURRENT_VERSION).contains(&old) => old + 1,
         0 => {
             let objects: i64 =
                 conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
@@ -212,14 +220,9 @@ const MAPPED: &str = "PRAGMA mmap_size = 1073741824;";
 /// Open (or create) the Aurora database at `db_path`, run the INIT_SQL,
 /// apply the migration ladder, and return the connection.
 ///
-/// Mirrors Python `init_db()` exactly: creates parent directories (Python
-/// `DATA_DIR.mkdir(parents=True, exist_ok=True)`), runs INIT_SQL
-/// (CREATE TABLE IF NOT EXISTS), then the forward migration ladder, then
-/// stamps user_version.
+/// INIT_SQL only creates what is not there; the ladder stamps user_version.
 pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
-    // Python mirror: DATA_DIR.mkdir(parents=True, exist_ok=True) runs before
-    // init_db().  Without this, a fresh install (or an uninstall that cleaned
-    // the data directory tree) fails — rusqlite's Connection::open does not
+    // A fresh install has no data directory, and Connection::open does not
     // create parent directories.
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent)
@@ -230,7 +233,6 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     let mut conn = Connection::open(db_path)
         .with_context(|| format!("failed to open DB at {}", db_path.display()))?;
 
-    // Pragmas — must match Python get_db()
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     wait_for_others(&mut conn)?;
     // Registered once per connection: redefining a function expires every
@@ -291,6 +293,12 @@ pub fn open_readonly(db_path: &Path) -> Result<Connection> {
     crate::filter::sql::register_functions(&conn)?;
 
     Ok(conn)
+}
+
+/// A transaction that writes. It has the write lock from the start: one that reads first fails when another connection,
+/// such as the scanner's, writes in between.
+pub fn write_tx(conn: &Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
 }
 
 /// Open an in-memory DB, run INIT_SQL + migrations, return connection.

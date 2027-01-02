@@ -13,7 +13,7 @@ vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: (
 const file: TranslatorLanguage = { id: "ja", download: 51_594_117, size: 75_255_499, here: 0, state: "absent", done: 0 }
 const ask = (more: Partial<TranslatorLanguage>) => renderToStaticMarkup(<TranslatorAsk file={{ ...file, ...more }} />)
 const tools = (more: Partial<SongEnglish>, sounds = false) =>
-  renderToStaticMarkup(<WordTools sounds={sounds} song={{ file, waiting: false, english: undefined, state: "off", again: () => {}, ...more }} />)
+  renderToStaticMarkup(<WordTools words={false} sounds={sounds} song={{ file, waiting: false, english: undefined, state: "off", again: () => {}, ...more }} />)
 
 describe("what a line says in English", () => {
   it("stands under how it sounds, and is read as English", () => {

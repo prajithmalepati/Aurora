@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest"
-import { buildIndex, fold, loadIndex, type GroupId, type LibraryIndex } from "../index"
+import { fold } from "@/lib/finder"
+import { buildIndex, loadIndex, type GroupId, type LibraryIndex } from "../index"
 import { wall } from "../model"
 import { library } from "./library"
 
@@ -21,10 +22,17 @@ describe("fold", () => {
 })
 
 describe("facet values", () => {
-  it("splits genre on semicolon and NUL only, once per song", () => {
-    const index = buildIndex(library([{ genre: "Rock; Pop\0 Rock ;" }, { genre: "R&B/Soul, Funk" }, {}]))
+  it("takes a genre in two languages for one, and a query asks for both", () => {
+    const data = library([{ genre: "Rock" }, { genre: "Rock" }, { genre: "Рок/Pop" }])
+    const index = buildIndex({ ...data, genres: { рок: "rock" } })
+    expect(index.facets.genre.values).toMatchObject([{ value: "rock", label: "Rock", total: 3, spellings: ["Rock", "Рок"] }, { value: "pop", total: 1 }])
+  })
+
+  it("splits genre on semicolon, slash and NUL, once per song", () => {
+    const index = buildIndex(library([{ genre: "Rock; Pop\0 Rock ;" }, { genre: "R&B/Soul, Funk" }, {}, { genre: "Rock/Hard Rock; Singer/Songwriter" }]))
     expect(codesOf(index, "genre", 0)).toEqual(["rock", "pop"])
-    expect(codesOf(index, "genre", 1)).toEqual(["r&b/soul, funk"])
+    expect(codesOf(index, "genre", 1)).toEqual(["r&b", "soul, funk"])
+    expect(codesOf(index, "genre", 3)).toEqual(["rock", "hard rock", "singer/songwriter"])
     expect(codesOf(index, "genre", 2)).toEqual([])
   })
 
@@ -98,6 +106,13 @@ describe("covers", () => {
       ]),
     )
     expect(keys[0]).toBe(keys[1])
+  })
+
+  it("names the music director of a film with every song of it, and nobody for a compilation", () => {
+    const { artist } = buildIndex(library([
+      { artist: "Ava", album_artist: "Mira" }, { artist: "MIRA, Ben", album_artist: "Mira" }, { artist: "Cleo", album_artist: "Various Artists" },
+    ])).facets
+    expect(artist.values.map((v) => [v.label, v.total])).toEqual([["Mira", 2], ["Ava", 1], ["Ben", 1], ["Cleo", 1]])
   })
 
   it("ignores the case of the names, not the accents", () => {

@@ -60,8 +60,9 @@ jobs:
           cp /tmp/base-target/release/aurora_server /tmp/bin/old
           (cd rust && cargo build --release -p aurora_server)
           cp rust/target/release/aurora_server /tmp/bin/new
-          (cd rust && cargo build --release -p aurora_core --example big_library)
-          cp rust/target/release/examples/big_library /tmp/bin/generate
+          # the old side makes the library: the new one can upgrade it, and the old one cannot open a newer one
+          (cd /tmp/base/rust && CARGO_TARGET_DIR=/tmp/base-target cargo build --release -p aurora_core --example big_library)
+          cp /tmp/base-target/release/examples/big_library /tmp/bin/generate
           # the same program twice would measure nothing
           git diff --quiet "$BASE" -- rust/core/src rust/server/src || ! cmp -s /tmp/bin/old /tmp/bin/new
 
@@ -106,7 +107,11 @@ jobs:
         working-directory: frontend
 
       - name: Install the browser
-        run: npx playwright install --with-deps --only-shell chromium
+        # now and then the download hangs, and would hold the run until its end
+        run: |
+          install() { timeout 300 npx playwright install --with-deps --only-shell chromium; }
+          # given up, it leaves its apt-get running, which would lock the second try out
+          install || { sudo pkill -x apt-get || true; sleep 5; sudo dpkg --configure -a; install; }
         working-directory: frontend
 
       - name: Install ffmpeg

@@ -1,0 +1,85 @@
+name: Build the Android app
+description: >-
+  Makes the app for phones, not yet signed: arm64.apk in RUNNER_TEMP. The trial and the release build it here, so that
+  what is tried is what goes out. Runs on ubuntu-24.04, after the checkout.
+
+inputs:
+  checks:
+    description: "'true' also makes x86_64.apk, the one the emulator's checks drive"
+    default: 'false'
+  cache:
+    description: "'true' takes what earlier runs built. A release starts from nothing"
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '26'
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: frontend
+      run: npm ci
+
+    # The version and components come from rust-toolchain.toml
+    - name: Set up Rust
+      shell: bash
+      run: rustup toolchain install && rustup target add aarch64-linux-android x86_64-linux-android
+
+    - name: Cache cargo
+      if: inputs.cache == 'true'
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: frontend/src-tauri
+
+    - name: Cache gradle
+      if: inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: android-gradle-${{ hashFiles('frontend/src-tauri/plugins/aurora-mobile/android/build.gradle.kts', 'frontend/package-lock.json') }}
+
+    # translates the library of the one that goes into the app: the same version
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.14'
+
+    - name: The lock file is up to date
+      shell: bash
+      working-directory: frontend/src-tauri
+      run: cargo metadata --format-version 1 --locked > /dev/null
+
+    - name: Build
+      shell: bash
+      working-directory: frontend
+      env:
+        # takes 12 MB of symbol names out of the library; the desktop's build is not touched
+        CARGO_PROFILE_RELEASE_STRIP: "true"
+        CHECKS: ${{ inputs.checks }}
+      run: |
+        export JAVA_HOME="$JAVA_HOME_21_X64" NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+        built=src-tauri/gen/android/app/build/outputs/apk
+        node ../scripts/android-python.mjs aarch64
+        if [ "$CHECKS" = true ]; then node ../scripts/android-python.mjs x86_64; fi
+        npx tauri android init --ci
+        npx tauri icon src-tauri/icons/source/icons.json
+        # native libraries compressed in the APK: a smaller download, and unpacked once when installed
+        printf '\nandroid { packaging { jniLibs { useLegacyPackaging = true } } }\n' >> src-tauri/gen/android/app/build.gradle.kts
+        # the one to hand out
+        npx tauri android build --apk --split-per-abi --target aarch64
+        if grep -rq __auroraAndroid dist; then echo "the handed-out window holds the checks' hook"; exit 1; fi
+        find $built -name '*arm64*release*.apk' -exec cp {} "$RUNNER_TEMP/arm64.apk" \;
+        if [ "$CHECKS" = true ]; then
+          # devtools, to talk to the window through the web view's debugger, and the hook
+          VITE_ANDROID_CHECKS=1 npx tauri android build --apk --split-per-abi --target x86_64 --features tauri/devtools
+          find $built -name '*x86_64*release*.apk' -exec cp {} "$RUNNER_TEMP/x86_64.apk" \;
+        fi
+        # wry wrote our lines into its classes (frontend/.cargo/config.toml)
+        grep -rq "fun onRenderProcessGone" src-tauri/gen/android/app/src/main/java
+        grep -rq "app.aurora.mobile.Phone.page" src-tauri/gen/android/app/src/main/java

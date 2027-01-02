@@ -1,7 +1,4 @@
-//! Smart playlist definitions router — G3/B2.
-//!
-//! New `/api/smart-playlists` route family. Does NOT modify any legacy
-//! `/api/playlists` responses.
+//! Smart playlist definitions router.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -172,7 +169,7 @@ pub async fn delete_smart_playlist(
 }
 
 /// GET /api/smart-playlists/{id}/songs — resolve a smart playlist's songs dynamically.
-/// F3: pre-validate the stored query before calling resolve to avoid leaking
+/// Pre-validate the stored query before calling resolve to avoid leaking
 /// FilterError details (erased into anyhow by queries::resolve_smart_playlist).
 pub async fn resolve_smart_playlist(
     State(state): State<Arc<AppState>>,
@@ -265,7 +262,7 @@ const STARTERS: [(&str, &str); 4] = [
 
 /// POST /api/smart-playlists/starter — create the starter smart playlists,
 /// skipping any whose name is already taken. Returns the created ones.
-pub async fn create_starter_smart_playlists(State(state): State<Arc<AppState>>) -> Response {
+pub(crate) async fn create_starter_smart_playlists(State(state): State<Arc<AppState>>) -> Response {
     let conn = state.conn.lock().await;
     let mut created = Vec::new();
     for (name, query) in STARTERS {

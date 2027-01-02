@@ -6,6 +6,7 @@ type View =
   | { kind: "playlist"; playlistId: number }
   | { kind: "smart-playlist"; playlistId: number }
   | { kind: "albums" }
+  | { kind: "youtube" }
   | { kind: "folders" }
   | { kind: "settings" }
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -14,11 +15,13 @@ import { useFilterStore } from "@/stores/filterStore"
 import { chooseSmartPlaylist, showCovers } from "@/mix/showCovers"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useAddonStore } from "@/stores/addonStore"
+import { useYouTubeSource } from "@/stores/youtubeStore"
 import { useServerStore } from "@/stores/serverStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { PlaylistItem } from "@/components/playlists/PlaylistItem"
 import { CreatePlaylistDialog } from "@/components/playlists/CreatePlaylistDialog"
+import { MoveInWindow } from "@/components/settings/MoveInWindow"
 import { StarterSmartPlaylistsButton } from "@/components/smart-playlists/StarterSmartPlaylistsButton"
 import { SmartPlaylistItem } from "@/components/smart-playlists/SmartPlaylistItem"
 import { ImportStatus } from "@/components/scanner/ImportStatus"
@@ -28,8 +31,9 @@ import { MoreButton } from "@/components/menu/MoreButton"
 import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
+import { Wordmark } from "@/components/ui/Wordmark"
 import { useEffect, useRef, useState } from "react"
-import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History, Server, Hash } from "lucide-react"
+import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, SquarePlay, History, Server, Hash } from "lucide-react"
 
 interface SidebarProps {
   currentView: View
@@ -38,6 +42,7 @@ interface SidebarProps {
 
 export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [moveInOpen, setMoveInOpen] = useState(false)
   const playlists = usePlaylistStore((state) => state.playlists)
   const playlistsLoading = usePlaylistStore((state) => state.loading)
   const playlistsError = usePlaylistStore((state) => state.error)
@@ -53,7 +58,10 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const addons = useAddonStore((state) => state.addons)
   const setSourceFilter = useSongStore((state) => state.setSourceFilter)
   const sourceFilter = useSongStore((state) => state.sourceFilter)
-  const enabledAddons = addons.filter((a) => a.enabled)
+  const leaveSettings = useSongStore((state) => state.leaveSettings)
+  // what comes with Aurora has a page of its own
+  const enabledAddons = addons.filter((a) => a.enabled && !a.built_in)
+  const youtube = useYouTubeSource()
   const servers = useServerStore((state) => state.servers)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
   const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
@@ -109,13 +117,13 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
 
   return (
     <>
-      <aside className="w-60 h-full flex flex-col">
+      <aside className="side-bar w-60 h-full flex flex-col">
         <div className="px-6 pt-6 pb-5">
           <button
             onClick={() => onViewChange({ kind: "all-songs" })}
-            className="cursor-pointer text-[20px] font-[680] tracking-[-0.03em] text-[var(--text)]"
+            className="cursor-pointer text-[22px] font-[680] tracking-[-0.03em] text-[var(--text)]"
           >
-            Aurora
+            <Wordmark />
           </button>
         </div>
 
@@ -148,6 +156,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <NavItem
             icon={<SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} />}
             label="Mix"
+            isTab
             active={isActive({ kind: "filter" }) && !isQuickTagView}
             onClick={() => {
               showCovers()
@@ -160,6 +169,14 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             active={isActive({ kind: "albums" })}
             onClick={() => onViewChange({ kind: "albums" })}
           />
+          {youtube && (
+            <NavItem
+              icon={<SquarePlay className="h-4 w-4" strokeWidth={1.5} />}
+              label="YouTube"
+              active={isActive({ kind: "youtube" })}
+              onClick={() => onViewChange({ kind: "youtube" })}
+            />
+          )}
         </nav>
 
         {/* Online section — visible only with an enabled add-on or a server */}
@@ -184,7 +201,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         )}
 
         {/* Scrollable middle: Playlists + Tags */}
-        <div ref={lists} data-playlists="" className="flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
+        <div ref={lists} data-playlists="" className="side-lists flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
           <div>
           <SectionHead label="Playlists" count={playlists.length} className="px-6">
             <button
@@ -200,7 +217,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <div className="px-3 pb-1">
             {playlistsLoading ? (
               <div className="space-y-1 px-1 py-1">
-                {[...Array(4)].map((_, i) => (
+                {Array.from({ length: 4 }, (_, i) => (
                   <Skeleton key={i} className="h-8 w-full rounded-md" />
                 ))}
               </div>
@@ -259,7 +276,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <div className="px-3 pb-2">
             {tagsLoading ? (
               <div className="space-y-1 px-1 py-1">
-                {[...Array(3)].map((_, i) => (
+                {Array.from({ length: 3 }, (_, i) => (
                   <Skeleton key={i} className="h-7 w-full rounded-md" />
                 ))}
               </div>
@@ -290,12 +307,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         <ImportStatus />
 
         {/* Footer actions */}
-        <div className="px-3 pb-4 pt-2 space-y-0.5 shrink-0">
+        <div className="side-foot px-3 pb-4 pt-2 space-y-0.5 shrink-0">
           <FooterAction
             icon={<Settings className="h-4 w-4" strokeWidth={1.5} />}
             label="Settings"
             active={currentView.kind === "settings"}
-            onClick={() => onViewChange({ kind: "settings" })}
+            onClick={() => (currentView.kind === "settings" ? leaveSettings() : onViewChange({ kind: "settings" }))}
             suffix={
               showUpdateDot ? (
                 <span
@@ -312,7 +329,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
       <CreatePlaylistDialog
         open={createDialogOpen}
         onOpenChange={setCreateDialogOpen}
+        onElsewhere={() => {
+          setCreateDialogOpen(false)
+          setMoveInOpen(true)
+        }}
       />
+      {moveInOpen && <MoveInWindow onClose={() => setMoveInOpen(false)} />}
 
     </>
   )
@@ -342,11 +364,13 @@ interface NavItemProps {
   label: string
   active: boolean
   onClick: () => void
+  /** also a place of the phone's bottom bar */
+  isTab?: boolean
 }
 
-function NavItem({ icon, label, active, onClick }: NavItemProps) {
+function NavItem({ icon, label, active, onClick, isTab }: NavItemProps) {
   return (
-    <button onClick={onClick} aria-current={active ? "page" : undefined} className={`h-9 gap-3 ${entry(active)}`}>
+    <button data-tab={isTab || undefined} onClick={onClick} aria-current={active ? "page" : undefined} className={`h-9 gap-3 ${entry(active)}`}>
       {icon}
       <span className="truncate">{label}</span>
     </button>

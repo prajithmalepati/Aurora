@@ -1,0 +1,17 @@
+[default]
+description = "Everything this plugin does"
+permissions = [
+  "allow-check-permissions",
+  "allow-request-permissions",
+  "allow-register-listener",
+  "allow-remove-listener",
+  "allow-bars",
+  "allow-leave",
+  "allow-music-access",
+  "allow-app-settings",
+  "allow-music-folders",
+  "allow-player-set",
+  "allow-player-state",
+  "allow-player-ack",
+  "allow-save-file",
+]

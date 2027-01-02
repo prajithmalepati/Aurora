@@ -125,6 +125,16 @@ jobs:
         run: npm run lint
         working-directory: frontend
 
+      - name: No file, export or package that nothing uses
+        run: npm run unused
+        working-directory: frontend
+
+      - name: Comments speak of the code as it is
+        run: node --test scripts/tests/comments.test.mjs && node scripts/comments.mjs
+
+      - name: The same Rust lints everywhere
+        run: node --test scripts/tests/lints.test.mjs
+
       # Fails on a new package whose licence is not on the allow list, or has no text
       - name: Licences of what ships
         run: node --test scripts/tests/notices.test.mjs && node scripts/notices.mjs
@@ -200,7 +210,11 @@ jobs:
         working-directory: frontend
 
       - name: Install the browser
-        run: npx playwright install --with-deps --only-shell chromium
+        # now and then the download hangs, and would hold the run until its end
+        run: |
+          install() { timeout 300 npx playwright install --with-deps --only-shell chromium; }
+          # given up, it leaves its apt-get running, which would lock the second try out
+          install || { sudo pkill -x apt-get || true; sleep 5; sudo dpkg --configure -a; install; }
         working-directory: frontend
 
       - name: Install ffmpeg
@@ -218,7 +232,7 @@ jobs:
           save-if: false
 
       - name: Build the server
-        run: cargo build --locked -p aurora_server
+        run: cargo build --locked -p aurora_server --bins --examples
         working-directory: rust
 
       - name: Scenarios
@@ -261,6 +275,40 @@ jobs:
       - name: Run tests
         run: cargo test --locked ${{ matrix.packages }} --no-fail-fast
         working-directory: rust
+
+  # Nothing else here compiles what only a phone runs
+  phone-check:
+    name: Phone app compiles
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The version and components come from rust-toolchain.toml
+      - name: Set up Rust
+        run: rustup toolchain install && rustup target add aarch64-linux-android
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: frontend/src-tauri
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Create placeholders
+        run: |
+          mkdir -p frontend/dist
+          echo '<!doctype html>' > frontend/dist/index.html
+          touch frontend/public/THIRD-PARTY-LICENSES.txt
+
+      - name: Check
+        working-directory: frontend/src-tauri
+        run: |
+          tools="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$tools/aarch64-linux-android26-clang" CXX_aarch64_linux_android="$tools/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$tools/llvm-ar"
+          cargo check --lib --locked --target aarch64-linux-android
 
   desktop:
     name: Desktop app compiles (${{ matrix.os }})

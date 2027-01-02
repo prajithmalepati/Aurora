@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from "react"
 import { X } from "lucide-react"
+import { OutLink } from "@/components/ui/OutLink"
 import { scrobbleApi } from "@/lib/scrobbleApi"
 import { useAddonStore } from "@/stores/addonStore"
+import type { Addon } from "@/types"
 import type { ScrobbleProviderStatus } from "@/types/scrobble"
 import { Switch } from "../controls"
 import { AddonAdd, AddonKeyForm } from "../AddonForms"
 import { ScrobbleRow } from "../ScrobbleRow"
+import { GetYtDlp } from "@/components/youtube/GetYtDlp"
+import { AboutYtDlpFile } from "../YtDlpFile"
+import { useKeepPlayed } from "./useKeepPlayed"
 import { useProxy } from "./useProxy"
 import type { Setting } from "../setting"
 
@@ -47,14 +52,38 @@ function useScrobbling() {
   return { places, busy, errors, connect, disconnect }
 }
 
+/** YouTube plays through a program that only the listener can install, or choose as a file on a phone. */
+function youTube(source: Addon, toggle: (id: string, on: boolean) => Promise<void>): DrawnSetting {
+  const { id, enabled, ready, file, deno } = source
+  const about = <OutLink to="ytDlp">yt-dlp</OutLink>
+  return {
+    id: "youtube", group: "connections", section: "YouTube", name: "Play from YouTube", words: "yt-dlp video online source streaming search",
+    below: file || !ready || deno === false ? <GetYtDlp source={source} /> : undefined,
+    line: file ? <AboutYtDlpFile version={file.version} /> : ready
+      ? <>Through {about}, which is installed on this computer. YouTube is then in the side bar, and is asked only while you use it.</>
+      : <>Aurora plays from YouTube through {about}, a free program that is not on this computer yet.</>,
+    press: ready || enabled ? () => void toggle(id, !enabled) : undefined,
+    control: <Switch label="Play from YouTube" on={enabled} busy={!ready && !enabled} onChange={(on) => void toggle(id, on)} />,
+  }
+}
+
 export function useConnections(): DrawnSetting[] {
   const { addons, fetchAddons, toggleAddon, removeAddon } = useAddonStore()
   const { places, busy, errors, connect, disconnect } = useScrobbling()
-  useEffect(() => void fetchAddons(), [fetchAddons])
+  useEffect(() => {
+    const look = () => void fetchAddons()
+    look()
+    // back from installing yt-dlp
+    window.addEventListener("focus", look)
+    return () => window.removeEventListener("focus", look)
+  }, [fetchAddons])
   const proxy = useProxy()
+  const keepPlayed = useKeepPlayed()
 
   return [
-    ...addons.map((a): DrawnSetting => {
+    ...addons.filter((a) => a.built_in).map((a) => youTube(a, toggleAddon)),
+    ...(addons.some((a) => a.built_in && a.enabled) ? keepPlayed : []),
+    ...addons.filter((a) => !a.built_in).map((a): DrawnSetting => {
       const name = a.name ?? a.id
       return {
         id: `addon-${a.id}`, group: "connections", section: "Add-ons", name, words: "addon add-on source online streaming search provider",
@@ -73,7 +102,7 @@ export function useConnections(): DrawnSetting[] {
     }),
     {
       id: "addon-add", group: "connections", section: "Add-ons", name: "Add an add-on",
-      line: "Online sources you can search beside your own songs. Aurora brings none of its own.", words: "addon add-on source online streaming search provider url install",
+      line: "Online sources at an address you type. You can search them beside your own songs.", words: "addon add-on source online streaming search provider url install",
       below: <AddonAdd />,
     },
     ...places.filter((status) => status.available).map((status): DrawnSetting => ({

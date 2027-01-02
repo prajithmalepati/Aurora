@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension};
 const MIN_TRACK_SEC: f64 = 30.0;
 const MAX_THRESHOLD_MS: f64 = 240_000.0;
 /// What is heard this long is written down, counted or not.
-const MIN_HEARD_MS: i64 = 3_000;
+pub const MIN_HEARD_MS: i64 = 3_000;
 /// `play_events.source` of a row that has not been counted as a play. Rows
 /// written before there was such a row are all plays and never carry it.
 const UNCOUNTED: &str = "uncounted";
@@ -280,6 +280,8 @@ mod tests {
         let crossing = record_play(&conn, 1, t, 22_500, None, Some("x")).unwrap();
         assert!(crossing.counted && crossing.play_event_id.is_some() && crossing.play_count == 1);
         assert!(crossing.last_played_at.is_some());
+        let changed: String = conn.query_row("SELECT updated_at FROM songs WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(changed, "2025-01-01T00:00:00Z", "a play changes nothing about the song itself");
 
         // the end of the listen, and the two earlier posts arriving again
         for ms in [44_000, 22_500, 3_000] {

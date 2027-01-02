@@ -13,14 +13,15 @@ pub mod routes;
 pub mod server_sync;
 pub mod tool_door;
 pub mod translator;
+mod unzip;
 pub mod webdav;
 
 /// Shared application state — holds a single rusqlite Connection
 /// plus the DB file path (for opening scan-dedicated connections).
 ///
 /// Wrapped in `Arc<Mutex<>>` so axum handlers can share it.
-/// rusqlite's Connection is `!Send`, but `Mutex` makes it usable
-/// across async tasks (lock is held only during synchronous DB calls).
+/// A Connection may move between threads but not be used by two at once (it is
+/// not `Sync`), hence the `Mutex`, held only during synchronous DB calls.
 pub struct AppState {
     pub conn: Mutex<aurora_core::rusqlite::Connection>,
     /// Path to the SQLite DB file. None for in-memory test harness.
@@ -34,6 +35,32 @@ pub struct AppState {
     /// `/api/health` require a matching `X-Aurora-Token` header or `?token=`
     /// query parameter. When `None`, auth is fully disabled (web-dev mode).
     pub aurora_token: Option<String>,
+}
+
+/// The state of a server, and all that works beside it: the watcher, and what reads files in the background. One way for
+/// the program on a computer and for the phone app, which has the server inside. `scanner::settle_last_exit` comes
+/// before, as from here on files are read. Dropping the second value ends the watcher.
+pub fn start(
+    db_path: PathBuf,
+    conn: aurora_core::rusqlite::Connection,
+    aurora_token: Option<String>,
+) -> (Arc<AppState>, tokio::sync::watch::Sender<bool>) {
+    let (watcher, shutdown) = background_watcher::start_background_watcher(db_path.clone());
+    let changes = watcher.changes.clone();
+    aurora_core::scanner::backfill::spawn_backfill(db_path.clone(), move || {
+        changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    aurora_core::scanner::waveforms::start(db_path.clone());
+    let addon_state = Arc::new(routes::addons::AddonState::of(&conn));
+    let state = Arc::new(AppState {
+        conn: Mutex::new(conn),
+        db_path: Some(db_path),
+        readers: Readers::default(),
+        addon_state,
+        watcher_handle: Some(watcher),
+        aurora_token,
+    });
+    (state, shutdown)
 }
 
 /// Connections that only read, kept for the next one who needs it: a new one has to bring the whole file into memory
@@ -108,7 +135,7 @@ fn cors_layer(token_configured: bool) -> CorsLayer {
     }
 }
 
-/// Constant-time string comparison (matches Python `secrets.compare_digest`).
+/// Constant-time string comparison.
 /// XOR-accumulates bytes so timing does not leak which position mismatched.
 fn constant_time_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
@@ -173,7 +200,7 @@ async fn token_auth_middleware(
         _ => axum::response::Response::builder()
             .status(axum::http::StatusCode::UNAUTHORIZED)
             .body(axum::body::Body::from("Unauthorized"))
-            .unwrap(),
+            .expect("a fixed answer"),
     }
 }
 
@@ -219,6 +246,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::get(routes::list_songs).post(routes::create_song),
         )
         .route("/api/songs/by-ids", axum::routing::post(routes::songs_by_ids))
+        .route("/api/songs/goes-with", axum::routing::post(routes::goes_with))
         .route("/api/songs/details", axum::routing::put(routes::edit_details))
         .route(
             "/api/songs/details/restore",
@@ -244,6 +272,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .route(
             "/api/songs/{song_id}/levels",
             axum::routing::get(routes::song_levels),
+        )
+        .route(
+            "/api/songs/{song_id}/spectrum",
+            axum::routing::get(routes::song_spectrum),
         )
         .route(
             "/api/songs/{song_id}/waveform",
@@ -351,7 +383,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/playlists/{playlist_id}/image",
             axum::routing::put(routes::upload_playlist_image)
                 .delete(routes::delete_playlist_image)
-                // F6: axum default is 2MB; raise to 12MB (10MB payload + multipart overhead).
+                // axum default is 2MB; raise to 12MB (10MB payload + multipart overhead).
                 // Handler's own 10MB → 413 check remains the enforcing boundary.
                 .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
         )
@@ -431,7 +463,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/watch/{folder_id}/scan",
             axum::routing::post(routes::watcher::trigger_scan),
         )
-        // ── Addon routes (N37) ──
+        // ── Addon routes ──
         .route(
             "/api/addons",
             axum::routing::get(routes::addons::list_addons).post(routes::addons::add_addon),
@@ -444,6 +476,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/songs/{song_id}/remote-stream",
             axum::routing::get(routes::addons::song_remote_stream),
         )
+        .route("/api/songs/{song_id}/ahead", axum::routing::post(routes::addons::song_ahead))
         .route(
             "/api/addons/{addon_id}",
             axum::routing::patch(routes::addons::toggle_addon).delete(routes::addons::delete_addon),
@@ -453,8 +486,32 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::put(routes::addons::keep_addon_key).delete(routes::addons::forget_addon_key),
         )
         .route(
+            "/api/addons/{addon_id}/install",
+            axum::routing::post(routes::addons::install_program),
+        )
+        .route(
+            "/api/addons/{addon_id}/file",
+            axum::routing::put(routes::addons::take_file).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
             "/api/addons/{addon_id}/search",
             axum::routing::get(routes::addons::addon_search),
+        )
+        .route(
+            "/api/addons/{addon_id}/similar",
+            axum::routing::get(routes::addons::similar),
+        )
+        .route(
+            "/api/addons/{addon_id}/listen/{external_id}",
+            axum::routing::get(routes::addons::listen),
+        )
+        .route(
+            "/api/addons/{addon_id}/levels/{external_id}",
+            axum::routing::get(routes::addons::levels),
+        )
+        .route(
+            "/api/addons/{addon_id}/ahead/{external_id}",
+            axum::routing::post(routes::addons::ahead),
         )
         .route(
             "/api/addons/{addon_id}/stream/{external_id}",
@@ -465,6 +522,18 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::get(routes::addons::addon_lyrics),
         )
         .route(
+            "/api/addons/{addon_id}/heard",
+            axum::routing::post(routes::addons::heard),
+        )
+        .route(
+            "/api/addons/{addon_id}/known",
+            axum::routing::post(routes::addons::known),
+        )
+        .route(
+            "/api/addons/{addon_id}/singers/{external_id}",
+            axum::routing::post(routes::addons::singers),
+        )
+        .route(
             "/api/addons/{addon_id}/save",
             axum::routing::post(routes::addons::save_addon_track),
         )
@@ -472,12 +541,16 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/songs/{song_id}/resolve",
             axum::routing::get(routes::addons::resolve_stream),
         )
+        .merge(routes::move_in::router())
         .merge(routes::history::router())
         .merge(routes::scrobble::router())
         .merge(routes::lyrics::router())
+        .merge(routes::lyrics_choice::router())
+        .merge(routes::finding::router())
         .merge(routes::proxy::router())
         .merge(routes::update::router())
         .merge(routes::tag_io::router())
+        .merge(routes::take_along::router())
         .merge(routes::facets::router())
         .merge(routes::library::router())
         .merge(routes::servers::router())

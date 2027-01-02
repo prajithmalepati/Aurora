@@ -1,6 +1,6 @@
 /* Playing a playlist or a smart playlist from its row in the side bar. */
 import { run } from "@/components/menu/actions"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { usePlayerStore } from "@/stores/playerStore"
 
 /** Smart playlists are playlists to the server, so one id says which of either plays. */

@@ -1,4 +1,5 @@
 /* Where the covers of the wall stand: as large as they can be while the whole mix fits the window. */
+import { phoneShape } from "@/lib/phone"
 
 export interface Box {
   x: number
@@ -13,10 +14,11 @@ export function wallLayout(
   head: number,
 ): { boxes: Box[]; cols: number; height: number } {
   const gap = 10
-  const pad = 32
+  const phone = !!phoneShape()
+  const pad = phone ? 16 : 32
   const w = width - pad * 2 + gap
   const h = height - head - 104
-  let cols = Math.max(1, Math.floor(w / 122))
+  let cols = Math.max(1, Math.floor(w / (phone ? 150 : 122)))
   while (cols > 3) {
     const c = w / (cols - 1)
     if (Math.ceil(count / (cols - 1)) * c > h || c > 300) break
@@ -36,8 +38,9 @@ const NAMES = 58
 
 /** The wall of Albums: larger covers, and under each its name. */
 export function albumLayout(count: number, width: number, height: number, head: number): { boxes: Box[]; cols: number; height: number } {
-  const gap = 22
-  const pad = 32
+  const phone = !!phoneShape()
+  const gap = phone ? 14 : 22
+  const pad = phone ? 16 : 32
   const w = width - pad * 2 + gap
   const h = height - head - 104
   let cols = Math.max(2, Math.floor(w / 206))

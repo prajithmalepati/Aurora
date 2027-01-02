@@ -38,9 +38,9 @@ function filterCheck(query: string): { ok: boolean; stderr: string } {
   }
 }
 
-// ── F1 corpus: canonicalizeQuery output ──────────────────────────────────
+// ── canonicalizeQuery output ──────────────────────────────────
 
-describe("F1: canonicalizeQuery output round-trips real Rust parser", () => {
+describe("canonicalizeQuery output round-trips real Rust parser", () => {
   const corpus: Array<{
     name: string
     includes: string[]
@@ -74,9 +74,9 @@ describe("F1: canonicalizeQuery output round-trips real Rust parser", () => {
   }
 })
 
-// ── F1 corpus: toggleAtom output ─────────────────────────────────────────
+// ── toggleAtom output ─────────────────────────────────────────
 
-describe("F1: toggleAtom output round-trips real Rust parser", () => {
+describe("toggleAtom output round-trips real Rust parser", () => {
   const atoms = [
     "rock", "gym", "late night", "classical",
     "and", "or", "not", "90's", "don't", "(live)", "lo-fi", "2024",
@@ -135,9 +135,9 @@ describe("F1: toggleAtom output round-trips real Rust parser", () => {
   })
 })
 
-// ── F1: parseChipStates round-trip ──────────────────────────────────────
+// ── parseChipStates round-trip ──────────────────────────────────────
 
-describe("F1: parseChipStates recovers state from own emission", () => {
+describe("parseChipStates recovers state from own emission", () => {
   const atoms = ["rock", "gym", "late night", "classical", "and", "90's", "lo-fi"]
 
   it("round-trip: included atom recovered from canonicalized query", () => {
@@ -169,9 +169,9 @@ describe("F1: parseChipStates recovers state from own emission", () => {
   })
 })
 
-// ── F1: unrepresentable atoms ───────────────────────────────────────────
+// ── unrepresentable atoms ───────────────────────────────────────────
 
-describe("F1: unrepresentable atoms", () => {
+describe("unrepresentable atoms", () => {
   it("atom with both quote chars is unrepresentable", () => {
     expect(isAtomRepresentable('a"b\'c')).toBe(false)
   })
@@ -197,9 +197,9 @@ describe("F1: unrepresentable atoms", () => {
   })
 })
 
-// ── F1: bare-safe vs quoted output ───────────────────────────────────────
+// ── bare-safe vs quoted output ───────────────────────────────────────
 
-describe("F1: bare-safe vs quoted output", () => {
+describe("bare-safe vs quoted output", () => {
   it("simple identifier stays bare", () => {
     expect(canonicalizeQuery(["rock"], [])).toBe("rock")
   })

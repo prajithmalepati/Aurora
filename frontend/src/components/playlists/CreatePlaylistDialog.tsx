@@ -16,16 +16,18 @@ import { toast } from "@/lib/toast"
 interface CreatePlaylistDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** to the playlists of other services */
+  onElsewhere: () => void
 }
 
-export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialogProps) {
+export function CreatePlaylistDialog({ open, onOpenChange, onElsewhere }: CreatePlaylistDialogProps) {
   const [name, setName] = useState("")
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const createPlaylist = usePlaylistStore((state) => state.createPlaylist)
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault()
     setError(null)
 
@@ -57,9 +59,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
       setImageDataUrl(null)
       onOpenChange(false)
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to create playlist"
-      setError(message)
-      toast.error(message)
+      setError(err instanceof Error ? err.message : "Failed to create playlist")
     }
   }
 
@@ -109,6 +109,9 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
           </div>
 
           <DialogFooter className="pt-5">
+            <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onElsewhere}>
+              Bring in from elsewhere
+            </Button>
             <Button
               type="button"
               variant="ghost"

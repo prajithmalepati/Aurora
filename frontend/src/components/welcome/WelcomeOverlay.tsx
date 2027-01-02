@@ -1,37 +1,41 @@
-/* The first start: the song page's covers, still empty sleeves. The one in the middle is where the music folder goes, by a
-   press or by dropping it. While the import runs the sleeves fill with the covers it finds; then it is Mix. */
+/* The first start: the song page with paintings for covers. Under the one in the middle a song is asked for, and below it
+   stand the other ways to begin; a music folder can be dropped anywhere. While the import runs the covers it finds take the
+   places of the paintings; then it is Mix. Where Aurora has no YouTube, the folder is asked for instead of a song. */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react"
-import { FolderPlus } from "lucide-react"
-import { AddSongDialog } from "@/components/songs/AddSongDialog"
-import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { Cloud, ListMusic } from "lucide-react"
+import { Wordmark } from "@/components/ui/Wordmark"
+import { onAndroid } from "@/lib/android"
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
+import { useAddonStore } from "@/stores/addonStore"
 import { useImportStore } from "@/stores/importStore"
-import { openSettings } from "@/stores/settingsPageStore"
+import { openSettings, type GroupId } from "@/stores/settingsPageStore"
 import { useSongStore } from "@/stores/songStore"
+import { FirstChoices } from "./FirstChoices"
 import { useSleeves } from "./useSleeves"
+import { forget, store, stored } from "@/lib/storage"
 
 const WELCOME_DISMISSED_KEY = "aurora-welcome-dismissed"
 
 // eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function dismissWelcome() {
-  localStorage.setItem(WELCOME_DISMISSED_KEY, "1")
+  store(WELCOME_DISMISSED_KEY, "1")
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function resetWelcome() {
-  localStorage.removeItem(WELCOME_DISMISSED_KEY)
+  forget(WELCOME_DISMISSED_KEY)
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function isWelcomeDismissed(): boolean {
-  return localStorage.getItem(WELCOME_DISMISSED_KEY) === "1"
+  return stored(WELCOME_DISMISSED_KEY) === "1"
 }
 
-function openSources() {
+function toSettings(group: GroupId) {
   dismissWelcome()
   useImportStore.getState().welcome(false)
-  openSettings("connections")
+  openSettings(group)
 }
 
 const isTauri = "__TAURI_INTERNALS__" in window
@@ -44,12 +48,14 @@ function leave() {
   const { welcome, clear } = useImportStore.getState()
   welcome(false)
   clear()
-  // the songs are best seen as covers flying in
+  // the songs are best seen as covers flying in; whoever goes elsewhere says so after this
   useSongStore.getState().setView({ kind: "filter" })
 }
 
 async function choose() {
   if (!isTauri) return askFor()
+  // Android has no folder dialog: the import's own dialog lists the folders
+  if (onAndroid) return askFor()
   const { open } = await import("@tauri-apps/plugin-dialog")
   const folder = await open({ directory: true })
   if (typeof folder === "string") askFor(folder)
@@ -94,24 +100,25 @@ function useDrop(): { over: boolean; handlers: Record<string, (event: DragEvent)
   }
 }
 
-const standOn = (foot: number) => stage.setShelfPlace({ x: 0, foot, size: 1, whole: true })
+const standOn = (foot: number) => stage.standWhole(foot)
 
 export function WelcomeOverlay() {
   const under = useRef<HTMLDivElement>(null)
   useTop(under, standOn)
-  const [addSongOpen, setAddSongOpen] = useState(false)
-  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const source = useAddonStore((s) => s.addons.find((a) => a.built_in))
+  const unknown = useAddonStore((s) => s.reading) && !source
   const running = useImportStore((s) => s.running)
   const progress = useImportStore((s) => s.progress)
   const result = useImportStore((s) => s.result)
   const error = useImportStore((s) => s.error)
-  const { front, seen, settled } = useSleeves(running)
+  const { front, seen, settled, turnTo } = useSleeves(running)
   const { over, handlers } = useDrop()
 
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute("data-first-start", true)
     useImportStore.getState().welcome(true)
     return () => {
+      stage.standWhole(null)
       document.documentElement.toggleAttribute("data-first-start", false)
       useImportStore.getState().welcome(false)
     }
@@ -128,9 +135,8 @@ export function WelcomeOverlay() {
   const share = progress && progress.total > 0 ? progress.done / progress.total : 0
 
   return (
-    <>
-      <div className="first-start" data-over={over || undefined} {...handlers}>
-        <h1 className="first-name">Aurora</h1>
+      <div className="first-start" data-over={over || undefined} onClick={(e) => e.target === e.currentTarget && turnTo(e.clientX, e.clientY)} {...handlers}>
+        <h1 className="first-name"><Wordmark /></h1>
         <div className="first-under" ref={under}>
           {waiting && (error || result) && (
             <p className="first-note" role="alert">
@@ -146,18 +152,20 @@ export function WelcomeOverlay() {
         </div>
         {waiting ? (
           <>
-            <button className="first-sleeve" onClick={() => void choose()}>
-              <span className="first-window">
-                <FolderPlus strokeWidth={1.4} aria-hidden="true" />
-              </span>
-              <b>Choose your music folder</b>
-              <span>or drop it here</span>
-            </button>
-            <div className="first-more">
-              <button onClick={() => setAddSongOpen(true)}>Add one song</button>
-              <button onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</button>
-              <button onClick={openSources}>Add-ons and sources</button>
-            </div>
+            {source ? (
+              <FirstChoices source={source} onFolder={() => void choose()} onServer={() => toSettings("connections")} leave={leave} />
+            ) : !unknown && (
+              <>
+                <div className="first-ask">
+                  <h2>Where is your music?</h2>
+                  <button className="btn-go first-folder" onClick={() => void choose()}>Choose your music folder</button>
+                </div>
+                <div className="first-ways">
+                  <button onClick={() => toSettings("folders")}><ListMusic size={18} strokeWidth={1.75} aria-hidden="true" />Bring your playlists</button>
+                  <button onClick={() => toSettings("connections")}><Cloud size={18} strokeWidth={1.75} aria-hidden="true" />Server or cloud</button>
+                </div>
+              </>
+            )}
           </>
         ) : (
           <>
@@ -184,9 +192,5 @@ export function WelcomeOverlay() {
           </>
         )}
       </div>
-
-      <AddSongDialog open={addSongOpen} onOpenChange={setAddSongOpen} />
-      <KeyboardShortcutsOverlay open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
-    </>
   )
 }

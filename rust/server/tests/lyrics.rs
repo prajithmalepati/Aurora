@@ -1,5 +1,6 @@
 //! GET /api/songs/{id}/lyrics: local sources, cache, and the opt-in LRCLIB lookup.
 //! Only a local wiremock server is ever contacted.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -15,6 +16,13 @@ use aurora_server::AppState;
 
 // AURORA_LRCLIB_URL is process-global; tests that set it run one at a time.
 static ENV_LOCK: Mutex<()> = Mutex::const_new(());
+
+/// Only with `ENV_LOCK` held.
+fn lrclib_at(server: &MockServer) {
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
+    // SAFETY: Rust's reads of the environment are locked, and one test at a time sets this variable.
+    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+}
 
 struct Fixture {
     app: axum::Router,
@@ -117,7 +125,7 @@ async fn online_flag_off_never_calls_lrclib() {
     let _g = ENV_LOCK.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&server).await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     let (_, v) = get(&f.app, "/api/songs/1/lyrics").await;
     assert_eq!(v["data"]["source"], Value::Null);
@@ -143,7 +151,7 @@ async fn online_found_synced_then_served_from_cache() {
         .expect(1)
         .mount(&server)
         .await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     let (_, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
     assert_eq!(v["data"]["source"], "lrclib");
@@ -168,7 +176,7 @@ async fn online_found_plain_only() {
         })))
         .mount(&server)
         .await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     let (_, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
     assert_eq!(v["data"]["source"], "lrclib");
@@ -184,7 +192,7 @@ async fn online_404_cached_negative_for_seven_days() {
         .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({"name":"TrackNotFound"})))
         .mount(&server)
         .await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     for _ in 0..2 {
         let (st, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
@@ -211,7 +219,7 @@ async fn online_5xx_is_not_cached() {
     let _g = ENV_LOCK.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(503)).expect(2).mount(&server).await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     for _ in 0..2 {
         let (st, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
@@ -229,7 +237,7 @@ async fn local_lrc_beats_online() {
     let _g = ENV_LOCK.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&server).await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     std::fs::write(f.dir.path().join("song.lrc"), "[00:01.00]local\n").unwrap();
     let (_, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
@@ -249,7 +257,7 @@ async fn song_without_file_path_is_ok_offline_and_online_hits_lrclib_once() {
         .expect(1)
         .mount(&server)
         .await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     {
         let conn = f.state.conn.lock().await;
@@ -275,7 +283,7 @@ const TIMED: &str = "[00:01.00]paper boats\n[00:02.00]go by";
 
 async fn lrclib() -> MockServer {
     let server = MockServer::start().await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     server
 }
 
@@ -376,6 +384,20 @@ async fn search_takes_only_this_song_within_two_seconds() {
     let reqs = server.received_requests().await.unwrap();
     let sent: Vec<String> = reqs[1].url.query_pairs().map(|(k, _)| k.into_owned()).collect();
     assert_eq!(sent, ["artist_name", "track_name"]);
+}
+
+#[tokio::test]
+async fn a_song_with_guests_is_found_where_they_are_named_otherwise() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/search", serde_json::json!([hit("My Title", "AC/DC, Ben", 200.4, TIMED)])).await;
+    let f = fixture();
+    f.state.conn.lock().await.execute("UPDATE songs SET artist = 'AC/DC feat. Ben'", []).unwrap();
+    let (_, v) = get(&f.app, ONLINE).await;
+    assert_eq!(v["data"]["source"], "lrclib");
+    let reqs = server.received_requests().await.unwrap();
+    let sent: Vec<String> = reqs.iter().filter_map(|r| r.url.query_pairs().find(|(k, _)| k == "artist_name").map(|(_, v)| v.into_owned())).collect();
+    assert_eq!(sent, ["AC/DC feat. Ben", "AC/DC"]);
 }
 
 #[tokio::test]
@@ -526,4 +548,81 @@ async fn words_aurora_did_not_take_by_itself_are_never_replaced() {
         assert_eq!(v["data"]["plain"], "as I hear it", "{uri}");
     }
     assert!(asked(&server).await.is_empty());
+}
+
+/// One hit of a search, with times.
+fn hit_of(title: &str, artist: &str, album: &str, seconds: f64) -> Value {
+    serde_json::json!({
+        "trackName": title, "artistName": artist, "albumName": album, "duration": seconds,
+        "syncedLyrics": format!("[00:01.00] la {title}"), "plainLyrics": "la",
+    })
+}
+
+fn searched(words: &str) -> wiremock::MockBuilder {
+    Mock::given(method("GET")).and(path("/api/search")).and(query_param("q", words))
+}
+
+#[tokio::test]
+async fn a_song_from_youtube_is_looked_up_by_what_it_is_called_and_not_the_video() {
+    let _guard = ENV_LOCK.lock().await;
+    let server = MockServer::start().await;
+    lrclib_at(&server);
+    let hits = [hit_of("Paper Planes", "Ines", "Glass Harbor", 200.0), hit_of("Paper Boats", "Ines", "Glass Harbor", 201.0)];
+    searched("paper boats glass harbor").respond_with(ResponseTemplate::new(200).set_body_json(hits)).expect(2).mount(&server).await;
+    let f = fixture();
+    let video = "Paper Boats Full Video Song | Glass Harbor | Ines";
+    let conn = f.state.conn.lock().await;
+    conn.execute(
+        "INSERT INTO songs (id, title, artist, duration, source, external_id, created_at, updated_at) \
+         VALUES (2, ?1, 'Tide Music', 200, 'addon:aurora.youtube', 'aaaaaaaaaa1', 'x', 'x')",
+        [video],
+    )
+    .unwrap();
+    drop(conn);
+    let ask = async |uri: String| get(&f.app, &uri).await.1["data"].clone();
+    assert_eq!(ask("/api/songs/2/lyrics?online=1".into()).await["synced"][0]["line"], "la Paper Boats");
+
+    // and one that is not in the library
+    let title: String = url::form_urlencoded::byte_serialize(video.as_bytes()).collect();
+    let outside = format!("/api/lyrics/outside?title={title}&artist=Tide+Music&duration=200");
+    assert_eq!(ask(outside.clone()).await["synced"], Value::Null, "the lookup is off");
+    for _ in 0..2 {
+        assert_eq!(ask(format!("{outside}&online=1")).await["synced"][0]["line"], "la Paper Boats");
+    }
+}
+
+#[tokio::test]
+async fn a_video_longer_than_its_song_gets_the_words_without_their_times() {
+    let _guard = ENV_LOCK.lock().await;
+    let server = MockServer::start().await;
+    lrclib_at(&server);
+    let hits = [hit_of("Paper Boats", "Ines", "Glass Harbor", 260.0), hit_of("Paper Boats", "Ines", "Glass Harbor", 200.0)];
+    searched("paper boats glass harbor").respond_with(ResponseTemplate::new(200).set_body_json(hits)).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/search")).respond_with(ResponseTemplate::new(200).set_body_json(Value::Array(vec![]))).mount(&server).await;
+    let f = fixture();
+    let uri = |seconds: u32| format!("/api/lyrics/outside?title=Paper%20Boats%20Full%20Video%20|%20Glass%20Harbor%20|%20Ines&artist=Tide&duration={seconds}&online=1");
+    let found = get(&f.app, &uri(204)).await.1["data"].clone();
+    assert_eq!((&found["synced"], &found["plain"]), (&Value::Null, &Value::from("la")));
+    assert_eq!(get(&f.app, &uri(230)).await.1["data"]["plain"], Value::Null, "another version");
+}
+
+#[tokio::test]
+async fn a_gray_row_is_looked_up_with_the_names_the_playlist_has() {
+    let _guard = ENV_LOCK.lock().await;
+    let server = MockServer::start().await;
+    lrclib_at(&server);
+    let none: [Value; 0] = [];
+    searched("paper boats glass harbor").respond_with(ResponseTemplate::new(200).set_body_json(none)).expect(1).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/search"))
+        .and(query_param("track_name", "paper boats"))
+        .and(query_param("artist_name", "Mira Vale"))
+        .respond_with(ResponseTemplate::new(200).set_body_json([hit_of("Paper Boats", "Mira Vale & Ines", "Hits", 199.0)]))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let f = fixture();
+    let title = "Paper%20Boats%20(From%20%22Glass%20Harbor%22)";
+    let uri = format!("/api/lyrics/outside?title={title}&artist=Mira%20Vale,%20Ines&duration=200&online=1");
+    assert_eq!(get(&f.app, &uri).await.1["data"]["synced"][0]["line"], "la Paper Boats");
 }

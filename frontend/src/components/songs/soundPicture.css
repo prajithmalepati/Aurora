@@ -1,0 +1,81 @@
+.sound {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.sound-says > div {
+  scroll-margin-bottom: 20px;
+}
+.sound-says p:first-child {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.sound-picture {
+  position: relative;
+  height: 180px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgb(9 13 28);
+}
+/* the numbers are read over loud music too */
+.sound-picture::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 56px;
+  background: linear-gradient(to right, rgb(9 13 28 / 0.75), rgb(9 13 28 / 0));
+}
+.sound-picture canvas {
+  width: 100%;
+  height: 100%;
+  animation: sound-comes 300ms ease-out;
+}
+@keyframes sound-comes {
+  from {
+    opacity: 0;
+  }
+}
+.sound-mark,
+.sound-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  font-size: 12px;
+  line-height: 1;
+  color: rgb(255 255 255 / 0.8);
+  text-shadow: 0 0 3px rgb(0 0 0 / 0.9);
+  font-variant-numeric: tabular-nums;
+}
+.sound-mark {
+  z-index: 1;
+  padding-left: 6px;
+  transform: translateY(-6px);
+}
+.sound-edge {
+  border-top: 1px dashed rgb(255 255 255 / 0.85);
+  text-align: right;
+}
+.sound-edge::before {
+  content: attr(data-pitch);
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgb(9 13 28 / 0.8);
+}
+/* no room above the line */
+.sound-edge[data-high]::before {
+  bottom: auto;
+  top: 4px;
+}
+.sound-time {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

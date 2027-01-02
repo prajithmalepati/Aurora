@@ -1,4 +1,5 @@
 //! The routes behind "Playlists from folders".
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

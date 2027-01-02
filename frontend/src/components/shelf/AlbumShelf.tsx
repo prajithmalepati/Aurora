@@ -21,16 +21,15 @@ export function AlbumShelf({ albums, at, onAlbum, onOpen }: AlbumsOf) {
   useEffect(() => {
     // the numbers of songs are positive: an album is never taken for one
     stage.setShelf({ length: albums.length, id: (i) => -1 - i, cover: (i) => toSceneCover(albumSong(albums[i])) }, at)
-    // the album on the page changes by turning, below
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the album on the page changes by turning, below
   }, [albums])
   useEffect(() => stage.turnShelf(at), [at])
   useEffect(() => () => stage.setShelf(null), [])
 
-  const nameOf = (i: number) => (albums[i] ? `${albums[i].album_name}, ${albums[i].album_artist}` : "")
+  const nameOf = (i: number): [string, string] => (albums[i] ? [albums[i].album_name, albums[i].album_artist] : ["", ""])
   return (
     <ShelfRoom
-      label={`Play ${nameOf(at)} and open the song page`}
+      label={`Play ${nameOf(at).join(", ")} and open the song page`}
       front={at}
       last={albums.length - 1}
       nameOf={nameOf}

@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aurora_audio::{AudioError, BANDS, DeviceWatch, Engine, Event, Gains, MAX_GAIN, Reason};
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::SidecarState;
@@ -24,7 +23,7 @@ const DEVICE_LOST: &str = "aurora-device-lost";
 const WATCH_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
-pub struct AudioState {
+pub(crate) struct AudioState {
     engine: Mutex<Option<Arc<Engine>>>,
     /// Serialises engine creation so the engine's lock is never held while the
     /// output device opens.
@@ -140,7 +139,7 @@ fn enqueue_load(
 }
 
 /// `data.file_path` of a `GET /api/songs/{id}` body.
-pub fn parse_song_path(body: &str) -> Result<PathBuf, String> {
+pub(crate) fn parse_song_path(body: &str) -> Result<PathBuf, String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|_| "unreadable song response".to_string())?;
     let path = value
@@ -153,10 +152,8 @@ pub fn parse_song_path(body: &str) -> Result<PathBuf, String> {
 
 /// Asks the sidecar for `/api/{path}`.
 fn ask(port: u16, token: &str, path: &str) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::own_server()
         .timeout(Duration::from_secs(10))
-        // the token stays on this computer, whatever proxy the system has
-        .no_proxy()
         .build()
         .map_err(|_| "http client".to_string())?;
     let resp = client
@@ -172,7 +169,7 @@ fn ask(port: u16, token: &str, path: &str) -> Result<String, String> {
 
 /// Ask the sidecar for the song's file and validate it: its own file, or else the
 /// copy kept of it, with the hold on that. Errors never carry a full path.
-pub fn resolve_song(port: u16, token: &str, id: i64) -> Result<(PathBuf, Option<File>), String> {
+pub(crate) fn resolve_song(port: u16, token: &str, id: i64) -> Result<(PathBuf, Option<File>), String> {
     match parse_song_path(&ask(port, token, &format!("songs/{id}"))?) {
         Ok(path) => Ok((validated(&path)?, None)),
         Err(no_file) => {
@@ -252,17 +249,8 @@ fn load_error(app: &AppHandle, voice: &str, reason: Reason, message: String) {
     );
 }
 
-#[derive(Serialize)]
-pub struct VoiceStateDto {
-    position: f64,
-    duration: f64,
-    volume: f32,
-    playing: bool,
-    loaded: bool,
-}
-
 #[tauri::command]
-pub async fn audio_load(
+pub(crate) async fn audio_load(
     app: AppHandle,
     audio: State<'_, AudioState>,
     voice: String,
@@ -306,26 +294,26 @@ pub async fn audio_load(
 /// The only command that answers when there is no engine: the others have nothing to do then, and
 /// making one for them would open the sound device.
 #[tauri::command]
-pub async fn audio_play(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
+pub(crate) async fn audio_play(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
     let engine = audio.current().ok_or_else(|| AudioError::Closed.to_string())?;
     engine.play(&voice);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn audio_pause(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
+pub(crate) async fn audio_pause(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
     audio.running(|engine| engine.pause(&voice));
     Ok(())
 }
 
 #[tauri::command]
-pub async fn audio_stop(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
+pub(crate) async fn audio_stop(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
     audio.running(|engine| engine.stop(&voice));
     Ok(())
 }
 
 #[tauri::command]
-pub async fn audio_unload(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
+pub(crate) async fn audio_unload(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
     audio.running(|engine| engine.unload(&voice));
     audio.untrack_voice(&voice);
     Ok(())
@@ -334,13 +322,13 @@ pub async fn audio_unload(audio: State<'_, AudioState>, voice: String) -> Result
 /// Unload every voice this shell has loaded. Called when the webview starts
 /// afresh and no longer holds the ids of voices still playing here.
 #[tauri::command]
-pub async fn audio_reset(audio: State<'_, AudioState>) -> Result<(), String> {
+pub(crate) async fn audio_reset(audio: State<'_, AudioState>) -> Result<(), String> {
     audio.reset_voices(|voice| audio.running(|engine| engine.unload(voice)));
     Ok(())
 }
 
 #[tauri::command]
-pub async fn audio_seek(
+pub(crate) async fn audio_seek(
     audio: State<'_, AudioState>,
     voice: String,
     secs: f64,
@@ -350,7 +338,7 @@ pub async fn audio_seek(
 }
 
 #[tauri::command]
-pub async fn audio_set_volume(
+pub(crate) async fn audio_set_volume(
     audio: State<'_, AudioState>,
     voice: String,
     volume: f32,
@@ -360,7 +348,7 @@ pub async fn audio_set_volume(
 }
 
 #[tauri::command]
-pub async fn audio_fade(
+pub(crate) async fn audio_fade(
     audio: State<'_, AudioState>,
     voice: String,
     from: f32,
@@ -382,7 +370,7 @@ fn checked_gains(gains: Option<Vec<f32>>) -> Result<Option<Gains>, String> {
 }
 
 #[tauri::command]
-pub async fn audio_set_equalizer(audio: State<'_, AudioState>, gains: Option<Vec<f32>>) -> Result<(), String> {
+pub(crate) async fn audio_set_equalizer(audio: State<'_, AudioState>, gains: Option<Vec<f32>>) -> Result<(), String> {
     audio.set_equalizer(checked_gains(gains)?);
     Ok(())
 }
@@ -390,7 +378,7 @@ pub async fn audio_set_equalizer(audio: State<'_, AudioState>, gains: Option<Vec
 /// Watches the sound device while a song plays, whichever engine plays it: the web view goes on
 /// over the speakers when the headphones are gone, and does not say so.
 #[tauri::command]
-pub async fn audio_watch_device(app: AppHandle, audio: State<'_, AudioState>, on: bool) -> Result<(), String> {
+pub(crate) async fn audio_watch_device(app: AppHandle, audio: State<'_, AudioState>, on: bool) -> Result<(), String> {
     let number = audio.watch.fetch_add(1, Ordering::SeqCst) + 1;
     if !on {
         return Ok(());
@@ -409,22 +397,6 @@ pub async fn audio_watch_device(app: AppHandle, audio: State<'_, AudioState>, on
         })
         .map(|_| ())
         .map_err(|e| format!("device watch: {e}"))
-}
-
-#[tauri::command]
-pub async fn audio_state(
-    audio: State<'_, AudioState>,
-    voice: String,
-) -> Result<VoiceStateDto, String> {
-    let engine = audio.current().ok_or_else(|| AudioError::Closed.to_string())?;
-    let s = engine.state(&voice);
-    Ok(VoiceStateDto {
-        position: s.position,
-        duration: s.duration,
-        volume: s.volume,
-        playing: s.playing,
-        loaded: s.loaded,
-    })
 }
 
 #[cfg(test)]
@@ -524,6 +496,13 @@ mod tests {
         let port = keeps(dir.path(), COPY);
         // what the sidecar tries before it removes a copy
         let may_go = || File::open(&copy).unwrap().try_lock().is_ok();
+        // on Linux a program that another test starts just now has the file, and its lock, until it runs
+        let goes = || {
+            (0..100).any(|_| may_go() || {
+                std::thread::sleep(Duration::from_millis(20));
+                false
+            })
+        };
 
         let audio = AudioState::default();
         let ways: [fn(&AudioState, &str); 3] = [
@@ -538,10 +517,10 @@ mod tests {
             audio.hold("a", held);
             assert!(!may_go());
             let_go(&audio, "a");
-            assert!(may_go());
+            assert!(goes());
         }
         audio.hold("a", resolve_song(port, "t", 7).unwrap().1);
-        assert!(may_go(), "a voice that was unloaded while it loaded holds nothing");
+        assert!(goes(), "a voice that was unloaded while it loaded holds nothing");
 
         assert_eq!(resolve_song(port, "t", 8).unwrap_err(), "song has no local file", "one without a copy");
         std::fs::remove_file(&copy).unwrap();

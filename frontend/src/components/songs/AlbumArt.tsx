@@ -13,6 +13,9 @@ const SIZE_CLASSES: Record<string, string> = {
 /** A cover is fetched as small as it is shown: a full one is decoded on the thread that scrolls. */
 const THUMB: Record<AlbumArtProps["size"], CoverSize> = { sm: 160, md: 160, lg: 480, fill: 480 }
 
+/** A picture that did not come is asked for again after these, in ms. */
+const AGAIN_MS = [4000, 20_000]
+
 interface AlbumArtProps {
   song: CoverSong
   size: "sm" | "md" | "lg" | "fill"
@@ -23,6 +26,7 @@ interface AlbumArtProps {
 export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(false)
+  const tries = useRef(0)
   const imgRef = useRef<HTMLImageElement>(null)
 
   // the same lettered sleeve as the player bar and the wall
@@ -37,6 +41,7 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
   useLayoutEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset load state when the image source changes
     setError(false)
+    tries.current = 0
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
       setLoaded(true)
     } else {
@@ -61,7 +66,11 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
           decoding="async"
           draggable={false}
           onLoad={() => setLoaded(true)}
-          onError={() => setError(true)}
+          onError={() => {
+            setError(true)
+            const wait = AGAIN_MS[tries.current++]
+            if (wait) setTimeout(() => setError(false), wait)
+          }}
           className="absolute inset-0 w-full h-full object-cover"
           style={{ opacity: loaded ? 1 : 0, transition: "opacity 200ms ease" }}
         />

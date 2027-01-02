@@ -1,11 +1,14 @@
-import { sourceOf } from "@/lib/songSource"
+import { canAsk, comesWithAurora, sourceOf } from "@/lib/songSource"
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { api } from "@/lib/api"
+import { isGuest } from "@/lib/guestSongs"
 import { readPlace, type PlayPlace } from "@/lib/playPlace"
 import { placeBack, putBack } from "@/lib/putBack"
-import { store, stored } from "@/lib/storage"
+import { forget, store, stored } from "@/lib/storage"
 import { toast } from "@/lib/toast"
+import { useAddonStore } from "@/stores/addonStore"
+import { usePlayed } from "@/stores/playedStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 
 const MAX_HISTORY = 100
@@ -37,8 +40,8 @@ function cutsOf(songs: Song[]): QueuePersistShape["cuts"] {
 
 /** `song` with its saved cut, unless that makes no sense: the saved data is untrusted. */
 function withCut(song: Song, cuts: QueuePersistShape["cuts"]): Song {
-  const cut: unknown = cuts?.[song.id]
-  if (!Array.isArray(cut) || cut.length !== 2 || !cut.every((ms) => Number.isFinite(ms) && ms >= 0)) return song
+  const cut = cuts?.[song.id] as unknown
+  if (!Array.isArray(cut) || cut.length !== 2 || !cut.every((ms): ms is number => Number.isFinite(ms) && ms >= 0)) return song
   const [start_time_ms, end_time_ms] = cut
   return end_time_ms && end_time_ms <= start_time_ms ? song : { ...song, start_time_ms, end_time_ms }
 }
@@ -61,17 +64,14 @@ const isKept = (s: PlayerState) =>
     .every((field) => s[field] === kept?.[field])
 
 function savePlace(s: PlayerState, seek: number): void {
-  try {
-    localStorage.setItem(PLACE_SAVE_KEY, JSON.stringify({ songId: s.currentSong?.id, seek }))
-  } catch {
-    // the whole save says when there is no room
-  }
+  // without room the whole save says so
+  store(PLACE_SAVE_KEY, JSON.stringify({ songId: s.currentSong?.id, seek }))
 }
 
 /** The place written since the whole save, if it is of the same song. */
 function savedPlace(songId: number): number | undefined {
   try {
-    const place = JSON.parse(localStorage.getItem(PLACE_SAVE_KEY) ?? "null")
+    const place = JSON.parse(stored(PLACE_SAVE_KEY) ?? "null") as { songId?: number; seek?: number } | null
     return place?.songId === songId ? place.seek : undefined
   } catch {
     return undefined
@@ -95,23 +95,31 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
     queueFrom: s.queueFrom ?? undefined,
     cuts: cutsOf(s.queue.concat(s.originalQueue)),
   }
-  try {
-    localStorage.setItem(QUEUE_SAVE_KEY, JSON.stringify(shape))
-    localStorage.removeItem(PLACE_SAVE_KEY)
+  if (store(QUEUE_SAVE_KEY, JSON.stringify(shape))) {
+    forget(PLACE_SAVE_KEY)
     kept = s
     toldFull = false
-  } catch {
+  } else {
     // an older queue must not come back in place of this one
     kept = null
-    try { localStorage.removeItem(QUEUE_SAVE_KEY) } catch { /* no storage at all */ }
+    forget(QUEUE_SAVE_KEY)
     if (!toldFull) toast.error("This queue could not be saved for next time.")
     toldFull = true
   }
 }
 
-/** A song is playable if it has a local file or is streamed from an add-on or a server, and is not known to be gone. */
-export function isPlayable(song: { file_path?: string | null; source?: string; missing?: boolean }): boolean {
-  return !song.missing && (!!song.file_path || sourceOf(song.source).kind !== "file")
+/** A song is playable if it has a local file or is streamed from an add-on or a server, and is not known to be gone. One
+ *  from YouTube needs YouTube, unless it was kept. */
+export function isPlayable(song: { id?: number; file_path?: string | null; source?: string; missing?: boolean }): boolean {
+  if (song.missing) return false
+  if (!comesWithAurora(song.source)) return !!song.file_path || sourceOf(song.source).kind !== "file"
+  const { addons } = useAddonStore.getState()
+  return canAsk(song.source, addons) || (usePlayed.getState().here.has(song.id ?? 0) && addons.some((a) => a.enabled && `addon:${a.id}` === song.source))
+}
+
+/** What `isPlayable` looks at besides the song, for those who show or keep its answer. */
+export function useWhatPlays() {
+  return [useAddonStore((s) => s.addons), usePlayed((s) => s.here)] as const
 }
 
 /** A trim is being tried: the queue is that song alone, until another one comes. */
@@ -129,6 +137,12 @@ export function songStart(song: Song | null): number {
  *  `currentSong.id` never changes and the audio hook has to loop it. */
 export function loopsCurrentSong(s: { repeatMode: "none" | "all" | "one"; queue: unknown[] }): boolean {
   return s.repeatMode === "one" || (s.repeatMode === "all" && s.queue.length === 1)
+}
+
+/** The song that plays once this one has ended; `null` when the queue ends with it. */
+export function songAfter(s: Pick<PlayerState, "repeatMode" | "queue" | "queueIndex" | "currentSong">): Song | null {
+  if (loopsCurrentSong(s) && s.currentSong) return s.currentSong
+  return s.queue[s.queueIndex + 1] ?? (s.repeatMode === "all" ? s.queue[0] : null) ?? null
 }
 
 /** Where the song last played stands: the nearest copy before `from`, else the nearest after it, else -1. */
@@ -161,6 +175,9 @@ type KeptQueue = Pick<PlayerState, "queue" | "originalQueue" | "queueIndex" | "i
 
 export const keptQueue = ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong }: PlayerState): KeptQueue =>
   ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong })
+
+/** Somebody took trouble over it, so throwing it away can be undone. */
+const hasHandPicked = ({ queue, queueByHand }: KeptQueue) => queue.some((s) => queueByHand.includes(s.id))
 
 const insertAt = (list: Song[], at: number, song: Song) => [...list.slice(0, at), song, ...list.slice(at)]
 
@@ -222,7 +239,7 @@ const songStartsAfter = (
   nextSong: Song,
 ) => (s.queue.length > 1 && s.currentSong?.id === nextSong.id ? s.songStarts + 1 : s.songStarts)
 
-export type SleepTimer =
+type SleepTimer =
   | { mode: "minutes"; endsAt: number }
   | { mode: "end-of-track" }
   | null
@@ -268,6 +285,8 @@ interface PlayerState {
 
   /** `at` says which copy of `song` was pressed, as a place in `queue`. */
   playSong: (song: Song, queue?: Song[], playlistId?: number | null, at?: number, from?: PlayPlace) => void
+  /** Take all others out of the queue; the song that plays goes on. */
+  onlyCurrent: () => void
   togglePlay: () => void
   next: () => void
   /** Manual Next: advances even while the end-of-track sleep timer is armed. */
@@ -332,7 +351,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   preMuteVolume: _initVol > 0 ? _initVol : 0.7,
   seek: 0,
   duration: 0,
-  repeatMode: "none" as "none" | "all" | "one",
+  repeatMode: "none",
   isShuffled: false,
   originalQueue: [],
   queuePlaylistId: null,
@@ -358,7 +377,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       : prevHistory
     const old = keptQueue(get())
     const sameQueue = newQueue.length === old.queue.length && newQueue.every((s, i) => s.id === old.queue[i].id)
-    const thrownAway = !sameQueue && old.queue.some((s) => old.queueByHand.includes(s.id))
+    const thrownAway = !sameQueue && hasHandPicked(old)
     set({
       queueSeq: get().queueSeq + 1,
       queueByHand: sameQueue ? old.queueByHand : [],
@@ -378,6 +397,24 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     })
     saveQueueToStorage(get)
     if (thrownAway) toast.undo("Queue replaced", () => bringBack(old))
+  },
+
+  onlyCurrent: () => {
+    const { currentSong } = get()
+    if (!currentSong) return
+    const old = keptQueue(get())
+    set({
+      queueSeq: get().queueSeq + 1,
+      queue: [currentSong],
+      queueIndex: 0,
+      isShuffled: false,
+      originalQueue: [],
+      queuePlaylistId: null,
+      queueByHand: [],
+      queueFrom: null,
+    })
+    saveQueueToStorage(get)
+    if (hasHandPicked(old)) toast.undo("Queue replaced", () => bringBack(old))
   },
 
   togglePlay: () => {
@@ -593,7 +630,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     })
     // Clear persisted queue on stop
     kept = null
-    try { localStorage.removeItem(QUEUE_SAVE_KEY) } catch { /* */ }
+    forget(QUEUE_SAVE_KEY)
   },
 
   setIsBuffering: (v) => set({ isBuffering: v }),
@@ -616,16 +653,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   toggleShuffle: () => {
-    const { isShuffled, queue, currentSong, originalQueue } = get()
+    const { isShuffled, queue, queueIndex, currentSong, originalQueue } = get()
     if (queue.length === 0) return
     if (!isShuffled) {
-      const shuffled = shuffleArray(queue)
-      const newIndex = shuffled.findIndex((s) => s.id === currentSong?.id)
+      // the song that plays is the first, so that all others are still to come
+      const plays = queue[queueIndex]?.id === currentSong?.id ? queueIndex : -1
       set({
         isShuffled: true,
         originalQueue: queue,
-        queue: shuffled,
-        queueIndex: newIndex >= 0 ? newIndex : 0,
+        queue: [...queue.slice(plays, plays + 1), ...shuffleArray(queue.filter((_, i) => i !== plays))],
+        queueIndex: 0,
       })
     } else {
       const restored = originalQueue
@@ -799,13 +836,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (!raw) return
       let data: Partial<QueuePersistShape> | null
       try {
-        data = JSON.parse(raw)
+        data = JSON.parse(raw) as typeof data
       } catch {
         return
       }
       if (!data || !Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
       const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
-        .filter((id): id is number => typeof id === "number")
+        // what its source lends is for one run of the app
+        .filter((id): id is number => typeof id === "number" && !isGuest({ id }))
       if (ids.length === 0) return
       try {
         const songs: Song[] = []
@@ -833,7 +871,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const raw = stored(QUEUE_SAVE_KEY)
       if (!raw) return
       try {
-        data = JSON.parse(raw)
+        data = JSON.parse(raw) as QueuePersistShape
       } catch {
         return
       }

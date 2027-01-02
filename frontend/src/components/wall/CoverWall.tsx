@@ -3,9 +3,10 @@ import { Play } from "lucide-react"
 import { Fragment, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
+import type { Label } from "@/mix/wall"
 import type { CoverSong } from "@/night/covers"
 import type { Box } from "@/night/layout"
 import { useStage } from "@/night/stage"
@@ -13,13 +14,6 @@ import { useSongStore } from "@/stores/songStore"
 import { SPACE, useCoverWall, type LayOut, type Memory, type WallOf } from "./useCoverWall"
 import "@/components/mix/mix.css"
 import "./wall.css"
-
-export interface Label {
-  /** what a screen reader says of the button */
-  action: string
-  name: string
-  detail: string
-}
 
 interface TipContent extends Label {
   x: number
@@ -185,7 +179,7 @@ export function CoverWall({ wall, gray = 0, layOut, memory, quiet = false, named
   const flat = useStage((s) => s.flat)
   const { view, head, frame, layout, held, onScroll, reveal } = useCoverWall(wall, layOut, memory)
   const [focused, setFocused] = useState(0)
-  const [rises] = useState(() => stage.groundInSight)
+
   const wanted = useRef<number | null>(null)
   const scrollToTop = useSongStore((s) => s.scrollToTop)
   const seenTop = useRef(scrollToTop)
@@ -341,7 +335,7 @@ export function CoverWall({ wall, gray = 0, layOut, memory, quiet = false, named
       <Tip ref={tip} />
     </div>
     {named && wall && layout && frame && (
-      <div className="wall-names" data-rises={rises || undefined} style={{ top: frame.head }} aria-hidden="true">
+      <div className="wall-names" style={{ top: frame.head }} aria-hidden="true">
         <div ref={names} style={{ top: -frame.head, transform: `translateY(${-memory.read()}px)` }}>
           <Names wall={wall} boxes={layout.boxes} held={held} label={label} />
         </div>

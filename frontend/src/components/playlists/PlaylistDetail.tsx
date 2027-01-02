@@ -9,10 +9,11 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { stage } from "@/night/appStage"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable } from "@/stores/playerStore"
+import { isPlayable, useWhatPlays } from "@/stores/playerStore"
 
 import { buildPlaylistQueue, playlistSongToSong } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
+import { comesWithAurora } from "@/lib/songSource"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
 
 import {
@@ -28,24 +29,29 @@ import {
 import { toast } from "@/lib/toast"
 import { Pencil, Trash2, Search, ArrowLeft, AlertTriangle, Download, Plus } from "lucide-react"
 
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { CoverStack } from "@/components/playlists/CoverStack"
+import { FindMissing } from "@/components/playlists/FindMissing"
+import { GoesWith } from "@/components/playlists/GoesWith"
 import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
+import { onAndroid } from "@/lib/android"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
-import { getBaseUrl, withToken } from "@/lib/api"
+import { playlistPicture } from "@/lib/playlistImage"
 import { playlistThumbnail } from "@/lib/playlistImage"
 import { savePlaylist } from "@/lib/savePlaylist"
 import { heldAs, isWaiting, lineId, linesOf, moveLine, orderOf, waitingAt } from "@/lib/waiting"
 import { SongTable } from "@/components/songs/SongTable"
 import type { WaitingActions } from "@/components/songs/WaitingRow"
 import { useReveal } from "@/stores/revealStore"
+import { useReadySource } from "@/stores/youtubeStore"
+import { restOfList } from "@/components/menu/wording"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { KeptCount } from "@/components/kept/KeptCount"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { playlistTarget } from "@/components/menu/targets"
 
 interface PlaylistDetailProps {
@@ -95,7 +101,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   // Drag state removed — now handled by dnd-kit in SongTable
 
   useEffect(() => {
-    fetchPlaylistDetail(playlistId)
+    void fetchPlaylistDetail(playlistId)
   }, [playlistId, fetchPlaylistDetail])
 
   // a playlist that cannot be shown has no covers either
@@ -148,12 +154,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   // Server-stored image URL (comes back from the API on every fetchPlaylistDetail)
-  const heroImage = activePlaylist?.image_url ? withToken(`${getBaseUrl()}${activePlaylist.image_url}?v=${encodeURIComponent(activePlaylist.updated_at || "")}`) : null
-
-  const totalDuration = useMemo(() => {
-    if (!activePlaylist) return 0
-    return activePlaylist.songs.reduce((sum, s) => sum + (s.duration ?? 0), 0)
-  }, [activePlaylist])
+  const heroImage = playlistPicture(activePlaylist)
 
   // 2x2 art grid: first 4 songs with embedded art, shown only when playlist has no custom image
   const songsWithArt = useMemo(
@@ -188,14 +189,11 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     if (!activePlaylist) return
     try {
       await deletePlaylist(activePlaylist.id)
-      toast.success("Playlist deleted")
       setView({ kind: "all-songs" })
-      setDeleteDialogOpen(false)
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to delete playlist"
-      toast.error(message)
-      setDeleteDialogOpen(false)
+    } catch {
+      // the store has said it
     }
+    setDeleteDialogOpen(false)
   }
 
   // ── Remove songs ──
@@ -229,9 +227,14 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       // Revert on failure
       const message = err instanceof Error ? err.message : "Failed to reorder songs"
       toast.error(message)
-      fetchPlaylistDetail(activePlaylist.id)
+      void fetchPlaylistDetail(activePlaylist.id)
     }
   }, [activePlaylist, isDragEnabled, reorderSongs, fetchPlaylistDetail])
+
+  const youTube = useReadySource()
+  const [addons, kept] = useWhatPlays()
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- these two say which of them play
+  const playable = useMemo(() => buildPlaylistQueue(lines), [lines, addons, kept])
 
   const waitingActions = useMemo<WaitingActions>(() => ({
     answer: (row, same) => void (row.maybe && answerWaiting(playlistId, row.id, row.maybe.id, same)),
@@ -240,9 +243,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
 
   const handlePlaySong = (song: PlaylistSong) => {
     if (!isPlayable(song) || !activePlaylist) return
-    const queue = buildPlaylistQueue(sortedSongs)
-    const asSong = { ...song, playlists: [], created_at: "", updated_at: "" }
-    playSong(asSong, queue, activePlaylist.id)
+    playSong(playlistSongToSong(song), playable, activePlaylist.id)
   }
 
   // until it has been asked for, what is in the store is the playlist seen before
@@ -258,7 +259,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           </div>
         </div>
         <div className="space-y-2 mt-8">
-          {[...Array(5)].map((_, i) => (
+          {Array.from({ length: 5 }, (_, i) => (
             <Skeleton key={i} className="h-12 w-full rounded" />
           ))}
         </div>
@@ -302,6 +303,9 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   const missing = activePlaylist.waiting?.length ?? 0
+  const counted = activePlaylist.songs
+  const online = counted.filter((s) => comesWithAurora(s.source)).length
+  const totalDuration = counted.reduce((sum, s) => sum + (s.duration ?? 0), 0)
 
   const formatTotal = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -318,7 +322,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     </div>
   )
 
-  const playable = buildPlaylistQueue(sortedSongs)
   // without songs it has the color it has in the side bar
   const ground = activePlaylist.songs.length ? "var(--panel)" : playlistThumbnail(activePlaylist.name)
   const heroFallback = showArtGrid ? (
@@ -356,16 +359,15 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         }
         shelf={{
           songs: songsForTable,
-          onPlay: (_song, index) => {
-            const ps = sortedSongs[index]
-            if (ps) handlePlaySong(ps)
+          onPlay: (song) => {
+            if (isPlayable(song)) void playSong(song, playable, playlistId)
           },
         }}
         title={activePlaylist.name}
-        menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length, waiting_count: missing })}
+        menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length, waiting_count: missing, sought_count: online })}
         count={
           <>
-            {`${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}`}
+            {`${counted.length} ${counted.length === 1 ? "song" : "songs"}`}
             {totalDuration > 0 && <span className="count-length"> · {formatTotal(totalDuration)}</span>}
             {missing > 0 && <span className="count-more" title={`${missing} not in your library`}> · {missing} missing</span>}
             <KeptCount of={{ playlist: activePlaylist.id }} />
@@ -382,7 +384,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         }
         actions={
           <div className="head-crowd flex items-center gap-1">
-            <FadeChip playlist={activePlaylist} onPress={handleEdit} />
+            {!onAndroid && <FadeChip playlist={activePlaylist} onPress={handleEdit} />}
             <Popover>
               <PopoverTrigger
                 title="Export playlist"
@@ -391,20 +393,20 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               >
                 <Download className="h-4 w-4" />
               </PopoverTrigger>
-              <PopoverContent align="end" className={missing > 0 ? "w-60 p-1" : "w-44 p-1"}>
+              <PopoverContent align="end" className={missing + online > 0 ? "w-60 p-1" : "w-44 p-1"}>
                 {([
                   { format: 'm3u8', label: 'M3U8 (UTF-8)' },
                   { format: 'm3u', label: 'M3U' },
                   { format: 'json', label: 'Aurora JSON' },
-                  ...(missing > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
+                  ...(missing + online > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
                 ] as const).map(({ format, label }) => (
-                  <button
+                  <PopoverClose
                     key={format}
                     className="w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 hover:bg-[var(--fill-soft)] text-[var(--text-2)]"
                     onClick={() => handleExport(format)}
                   >
                     {label}
-                  </button>
+                  </PopoverClose>
                 ))}
               </PopoverContent>
             </Popover>
@@ -485,6 +487,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       />
 
       <div className="px-4">
+        {youTube && online > 0 && <FindMissing playlistId={activePlaylist.id} songs={activePlaylist.songs} source={youTube} />}
         <SongTable
             columnContext="playlist"
           songs={songsForTable}
@@ -509,6 +512,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           isDraggable={isDragEnabled}
           onReorder={handleReorder}
         />
+        {counted.length > 0 && !searchQuery.trim() && <GoesWith key={activePlaylist.id} playlistId={activePlaylist.id} songs={counted} />}
       </div>
 
       {editDialogOpen && (
@@ -523,7 +527,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               Delete "{activePlaylist.name}"?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Its songs stay in your library. This cannot be undone.
+              {restOfList(online > 0)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

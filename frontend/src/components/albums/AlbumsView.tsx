@@ -1,8 +1,8 @@
 /* Albums: a wall of their covers, lit by the sky as in Mix. The cover of the one that is opened goes to stand above its
    songs, and back to its place on the wall. */
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { albumTarget } from "@/components/menu/targets"
 import { CoverWall } from "@/components/wall/CoverWall"
 import type { WallOf } from "@/components/wall/useCoverWall"
@@ -14,6 +14,7 @@ import { coverId, toSceneCover } from "@/night/covers"
 import { albumLayout } from "@/night/layout"
 import { useStage } from "@/night/stage"
 import { Nothing } from "@/components/ui/Nothing"
+import { libraryVersion, onLibraryChange } from "@/mix/stale"
 import { keptList, useKept } from "@/stores/keptStore"
 import { useImportStore } from "@/stores/importStore"
 import { useSongStore } from "@/stores/songStore"
@@ -23,6 +24,7 @@ import { ALBUM_ORDERS, findAlbums, inOrder, type AlbumOrder } from "./albumOrder
 import { albumSong } from "./albumSong"
 import { askAlbum } from "./fetchAlbum"
 import { playAlbum } from "./playAlbum"
+import { device } from "@/lib/android"
 
 /** How the wall was left: it is so again when coming back. */
 const left: { scroll: number; find: string; order: AlbumOrder } = { scroll: 0, find: "", order: "album" }
@@ -47,8 +49,9 @@ export function AlbumsView() {
   const flat = useStage((s) => s.flat)
   const [headHeight, setHeadHeight] = useState(0)
 
-  // read again after the menu has changed songs
+  // read again after the menu has changed songs, or a cover was found
   const revision = useMenu((s) => s.revision)
+  const library = useSyncExternalStore(onLibraryChange, libraryVersion)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     api.get<ApiResponse<AlbumInfo[]>>("/albums").then(
@@ -59,7 +62,7 @@ export function AlbumsView() {
       },
       (reason: Error) => setError(reason.message),
     )
-  }, [revision, attempt])
+  }, [revision, library, attempt])
 
   const waits = !all && !error
   const slow = useSlow(waits, 400)
@@ -101,7 +104,7 @@ export function AlbumsView() {
       const { album_name: name, album_artist: artist, song_count: count } = albums![at]
       const kept = !!keptList(status, offer, { album: name, artist })
       return {
-        action: `Open ${name} by ${artist}, ${songsOf(count)}${kept ? ", kept on this computer" : ""}`,
+        action: `Open ${name} by ${artist}, ${songsOf(count)}${kept ? `, kept on this ${device}` : ""}`,
         name,
         detail: kept ? `${artist} · Kept` : artist,
       }

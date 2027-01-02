@@ -11,7 +11,6 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { useSongStore } from "@/stores/songStore"
-import { toast } from "@/lib/toast"
 
 interface AddSongDialogProps {
   onAdd?: () => void
@@ -40,11 +39,11 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
       filters: [{ name: "Audio", extensions: ["mp3", "flac", "wav", "ogg", "m4a", "aac", "wma", "opus", "aiff"] }],
     })
     if (selected) {
-      setFilePath(selected as string)
+      setFilePath(selected)
     }
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault()
     setError(null)
 
@@ -68,12 +67,9 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
       setAlbum("")
       setDuration("")
       setFilePath("")
-      toast.success("Song added")
       onAdd?.()
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Unknown error"
-      setError(message)
-      toast.error(`Failed to add song: ${message}`)
+      setError(err instanceof Error ? err.message : "Unknown error")
     }
   }
 

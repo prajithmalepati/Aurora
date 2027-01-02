@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Media3 asks for this name: the logo in one colour, for the notification and the status bar -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="72" android:viewportHeight="72">
+    <group android:translateX="4" android:translateY="4">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M25.4 9.5C20.5 27 12.5 46 0.5 60H11.2A20.8 20.8 0 0 1 27.4 39.71C29.82 34.56 31.91 29.73 33.6 25.5L31.4 19C29.8 14 27.5 11.2 25.4 9.5Z M25.4 9.5C26.4 6 28 4.5 31 4.5H33C36 4.5 37.6 6 38.6 9.5C43.5 27 51.5 46 63.5 60H52.8A20.8 20.8 0 0 0 38.75 40.33C35.99 33.04 33.57 25.88 31.4 19C29.8 14 27.5 11.2 25.4 9.5Z M14 60a18 18 0 0 1 36 0H42.6a10.6 10.6 0 0 0-21.2 0Z M24 60a8 8 0 0 1 16 0Z" />
+    </group>
+</vector>

@@ -37,7 +37,7 @@ async fn home() -> Home {
     let mut addons = AddonState::new();
     for clients in [&mut addons.http, &mut addons.stream] {
         let proxy = reqwest::Proxy::http(device.uri()).unwrap();
-        clients.home = Clients::builder(false).proxy(proxy).build().unwrap();
+        clients.home = Clients::guarded(aurora_core::proxy::direct(), false).proxy(proxy).build().unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("aurora.db");

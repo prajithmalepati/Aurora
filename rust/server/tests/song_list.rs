@@ -1,4 +1,5 @@
 //! GET /api/songs: what search looks at, and the ids-only form of the list.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

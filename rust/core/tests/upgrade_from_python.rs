@@ -1,5 +1,6 @@
 //! Aurora up to 1.0.0 had a backend in Python. `fixtures/library-0.1.1.sql` is a
 //! library written by the one of 0.1.1: it must open with everything in it.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use aurora_core::db::open_and_migrate;
 use rusqlite::{Connection, types::Value};
@@ -31,6 +32,7 @@ fn columns(conn: &Connection, table: &str) -> String {
 fn a_library_of_the_python_version_keeps_songs_tags_and_playlists() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("aurora.db");
+    #[expect(clippy::disallowed_methods, reason = "this one is written as the old version wrote it")]
     let old = Connection::open(&path).unwrap();
     old.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
     old.execute_batch(include_str!("fixtures/library-0.1.1.sql")).unwrap();
@@ -59,7 +61,7 @@ fn a_library_of_the_python_version_keeps_songs_tags_and_playlists() {
         assert_eq!(text("PRAGMA integrity_check"), "ok");
         assert!(rows(&conn, "PRAGMA foreign_key_check").is_empty());
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(version, 11);
+        assert_eq!(version, 17);
         // nothing of the old library is taken for a folder's playlist
         let none = |sql: &str| assert!(rows(&conn, sql).is_empty(), "{sql}");
         none("SELECT 1 FROM playlists WHERE folder_path IS NOT NULL");

@@ -1,3 +1,4 @@
+import { ChartNoAxesColumn } from "lucide-react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { playHistory } from "@/mix/play"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -12,23 +13,57 @@ import { useSlow } from "@/lib/useSlow"
 import { onPressKeys } from "@/lib/pressKeys"
 import { useListWindow } from "@/lib/listWindow"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { ColumnPicker } from "@/components/songs/ColumnPicker"
+import { columnsWithoutRoom } from "@/components/songs/columnFit"
+import { getColumn, type ColumnDef } from "@/components/songs/columns"
+import { useListWidth } from "@/components/songs/useListWidth"
+import { useLearnt } from "@/stores/soughtStore"
+import { useColumnStore } from "@/stores/columnStore"
+import { usePhone } from "@/lib/phone"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { songsTarget } from "@/components/menu/targets"
 import type { HistoryEntry, HistoryPage } from "@/types/history"
+import { LookingBack } from "./LookingBack"
 
 const PAGE = 50
 const DAY_HEIGHT = 36
 const ROW_HEIGHT = 52
+/** What a line has beside the chosen columns: the cover, a title that can be read, the time and the menu. */
+const LINE_REST = 420
+const GAP = 12
+/** "1:02 of 3:20" */
+const DURATION = 96
+/** the time it was played, the menu and what is between them */
+const HEADS_END = 72 + 28 + 2 * GAP
+const widthOf = (col: ColumnDef) => col.defaultWidth ?? 100
+
+/** The chosen columns there is room for, and the others. */
+function useColumns(width: number | null) {
+  const { order, hidden } = useColumnStore((s) => s.getConfig("history"))
+  const phone = usePhone()
+  return useMemo(() => {
+    const chosen = phone ? [] : order.filter((id) => id !== "index" && id !== "title" && !hidden.includes(id)).map(getColumn)
+    const noRoom = width === null ? [] : columnsWithoutRoom(chosen.map((col) => ({ id: col.id, width: widthOf(col) + GAP })), width - LINE_REST)
+    return { columns: chosen.filter((col) => !noRoom.includes(col.id)), noRoom, phone }
+  }, [order, hidden, phone, width])
+}
 
 /** The days and their plays as one list, so that only the lines near the view are drawn. */
 type Line = { day: string } | { entry: HistoryEntry }
 
 export function HistoryView() {
-  const [entries, setEntries] = useState<HistoryEntry[]>([])
+  const [back, setBack] = useState(false)
+  return back ? <LookingBack onBack={() => setBack(false)} /> : <Plays onLookBack={() => setBack(true)} />
+}
+
+function Plays({ onLookBack }: { onLookBack: () => void }) {
+  const [read, setEntries] = useState<HistoryEntry[]>([])
+  const known = useLearnt(useMemo(() => read.map((e) => e.song), [read]))
+  const entries = useMemo(() => read.map((e, at) => (known[at] === e.song ? e : { ...e, song: known[at] })), [read, known])
   const [nextBefore, setNextBefore] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -99,6 +134,10 @@ export function HistoryView() {
     if (grown > 0) box.scrollTop = place.top + grown
   }, [entries])
 
+  const [widthRef, width] = useListWidth()
+  const { columns, noRoom, phone } = useColumns(width)
+  const more = columns.filter((col) => col.id !== "duration")
+
   const waits = loading && entries.length === 0
   const slow = useSlow(waits, 400)
 
@@ -134,7 +173,7 @@ export function HistoryView() {
     void playHistory(entries.map((e) => e.song), nextBefore, how)
   const playFrom = (entry: HistoryEntry) => play({ at: entries.indexOf(entry) })
   // the last play stands in front, older ones farther away
-  const songs = useMemo(() => entries.map((e) => e.song), [entries])
+  const songs = known
   const places = useMemo(() => new Map(entries.map((e, at) => [e, at])), [entries])
 
   return (
@@ -146,10 +185,21 @@ export function HistoryView() {
         onShuffle={entries.length > 0 ? () => play({ shuffle: true }) : undefined}
         shelf={{ songs, onPlay: (_, at) => play({ at }) }}
         pending={waits}
+        tools={
+          entries.length > 0 && (
+            <>
+              <button type="button" className="tool" title="What you listened to in a year or a month" onClick={onLookBack}>
+                <ChartNoAxesColumn className="h-4 w-4" aria-hidden="true" />
+                <span className="head-word">Looking back</span>
+              </button>
+              {!phone && <ColumnPicker columnContext="history" noRoom={noRoom} />}
+            </>
+          )
+        }
         roomy
       />
 
-      <div className="px-4 md:px-6">
+      <div ref={widthRef} className="px-4 md:px-6">
       {error && entries.length === 0 ? (
         <Nothing place={{ kind: "unreadable", what: "history" }} onAction={() => load(null)} />
       ) : entries.length === 0 && !loading ? (
@@ -162,10 +212,15 @@ export function HistoryView() {
               const line = lines[index]
               return "day" in line ? (
                 <h2 key={key} className="shelf-line sec-title flex items-end px-2 pb-1.5" style={{ height: DAY_HEIGHT }}>
-                  {line.day}
+                  <span className="flex-1">{line.day}</span>
+                  {index === 0 && more.length > 0 && (
+                    <span className="history-heads" aria-hidden="true" style={{ paddingRight: HEADS_END + (columns.length > more.length ? DURATION + GAP : 0) }}>
+                      {more.map((col) => <span key={col.id} style={{ width: widthOf(col) }}>{col.label}</span>)}
+                    </span>
+                  )}
                 </h2>
               ) : (
-                <HistoryRow key={key} entry={line.entry} at={places.get(line.entry)!} onPlay={playFrom} />
+                <HistoryRow key={key} entry={line.entry} at={places.get(line.entry)!} columns={columns} onPlay={playFrom} />
               )
             })}
             <div style={{ height: after }} aria-hidden="true" />
@@ -212,7 +267,7 @@ function GrayPlays() {
 }
 
 // Row presentation mirrors the QueuePanel queue row (art, title/artist, tabular times).
-function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; onPlay: (e: HistoryEntry) => void }) {
+function HistoryRow({ entry, at, columns, onPlay }: { entry: HistoryEntry; at: number; columns: ColumnDef[]; onPlay: (e: HistoryEntry) => void }) {
   const { song } = entry
   const isCurrentlyPlaying = usePlayerStore((s) => s.isPlaying && s.currentSong?.id === song.id)
   const target = () => songsTarget([song], { play: () => onPlay(entry) })
@@ -236,10 +291,17 @@ function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; on
         <p className="text-[13px] text-[var(--text-2)] truncate">{displayArtist(song)}</p>
       </div>
       {isCurrentlyPlaying && <Equalizer playing />}
-      <span className="hidden sm:block text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 text-right">
-        {heardLittle(entry) && `${formatDuration(entry.listened_ms / 1000)} of `}
-        {formatDuration(song.duration)}
-      </span>
+      {columns.map((col) => col.id === "duration" ? null : (
+        <div key={col.id} className="flex-none truncate text-[13px] text-[var(--text-2)]" style={{ width: widthOf(col) }}>
+          {col.render(song, { isCurrentSong: false, isCurrentlyPlaying, index: at, onPlay: () => onPlay(entry), artistShown: true })}
+        </div>
+      ))}
+      {columns.some((col) => col.id === "duration") && (
+        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-24 text-right">
+          {heardLittle(entry) && `${formatDuration(entry.listened_ms / 1000)} of `}
+          {formatDuration(song.duration)}
+        </span>
+      )}
       <span className="text-[13px] text-[var(--text-2)] tabular-nums whitespace-nowrap flex-shrink-0 w-[72px] text-right">
         {playTime(entry.started_at)}
       </span>

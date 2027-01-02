@@ -1,8 +1,6 @@
 //! Background file watcher — auto-imports songs when files change in watched folders.
 //!
-//! Uses the `notify` crate (native inotify/FSEvents) with debouncing.
-//! Behavior-parity with Python's `FileWatcher` (auto-import on change),
-//! but uses native FS events instead of 30s polling.
+//! Uses the `notify` crate (the system's own file events) with debouncing.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,7 +14,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep};
 
 use aurora_core::db::queries;
-use aurora_core::scanner::db::SUPPORTED_EXTENSIONS;
+use aurora_core::scanner::db::{SUPPORTED_EXTENSIONS, is_kept_by_aurora};
 use aurora_core::scanner::missing::has_songs_below;
 
 /// Handle for communicating with the background watcher task.
@@ -242,6 +240,7 @@ fn folders_to_scan(
         DebouncedEventBatch::Rescan => watched_paths.iter().map(all).collect(),
         DebouncedEventBatch::Events(events) => events
             .iter()
+            .filter(|e| !is_kept_by_aurora(&e.path))
             .filter_map(|e| {
                 let (folder, id) = watched_paths.iter().find(|(path, _)| e.path.starts_with(path))?;
                 let subfolder = || match e.path.try_exists() {
@@ -325,6 +324,7 @@ fn is_audio_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aurora_core::scanner::db::KEPT_FOLDER;
     use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind};
 
     #[test]
@@ -349,6 +349,7 @@ mod tests {
         assert_eq!(changed(&sub), 1);
         assert_eq!(changed(root.path()), 0);
         assert_eq!(changed(&root.path().join("cover.jpg")), 0);
+        assert_eq!(changed(&root.path().join(KEPT_FOLDER).join("a.m4a")), 0);
         // gone: a folder that had songs, and one more temporary file
         assert_eq!(changed(&root.path().join("Vol. 2")), 1);
         assert_eq!(changed(&root.path().join("a.part")), 0);

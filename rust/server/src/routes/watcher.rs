@@ -1,4 +1,4 @@
-//! Watcher router — ported from the Python backend.
+//! Watcher router.
 //!
 //! GET /watch — list watched folders.
 //! POST /watch — add folder to watch list.
@@ -62,7 +62,7 @@ fn build_scan_response(result: aurora_core::scanner::db::ScanResult) -> Value {
 }
 
 /// Signal the background watcher to reconfigure (if handle exists).
-async fn signal_reconfigure(state: &AppState) {
+fn signal_reconfigure(state: &AppState) {
     if let Some(ref handle) = state.watcher_handle {
         let _ = handle.reconfigure_tx.try_send(());
     }
@@ -135,7 +135,7 @@ pub async fn add_watched_folder(
     let added = put_on_watch_list(&*state.conn.lock().await, &path_str, req.folder_playlists);
     match added {
         Ok((id, message)) => {
-            signal_reconfigure(&state).await;
+            signal_reconfigure(&state);
             envelope::ok(
                 serde_json::json!({"id": id, "folder_path": path_str, "is_active": true}),
                 message,
@@ -153,7 +153,7 @@ fn put_on_watch_list(
     folder_playlists: Option<bool>,
 ) -> anyhow::Result<(i64, &'static str)> {
     use aurora_core::db::queries;
-    let tx = aurora_core::db::servers::write_tx(conn)?;
+    let tx = aurora_core::db::write_tx(conn)?;
     let (id, message) = match queries::get_watched_folder_by_path(conn, path)? {
         Some((id, true)) => (id, "Folder already watched"),
         Some((id, false)) => {
@@ -201,7 +201,7 @@ pub async fn move_watched_folder(
 
     match moved {
         Ok(moved) => {
-            signal_reconfigure(&state).await;
+            signal_reconfigure(&state);
             envelope::ok(
                 serde_json::json!({"id": moved.id, "folder_path": new_path, "is_active": moved.is_active, "moved": moved.songs}),
                 "ok",
@@ -243,7 +243,7 @@ pub async fn remove_watched_folder(
         return failed(e);
     }
     drop(conn);
-    signal_reconfigure(&state).await;
+    signal_reconfigure(&state);
     envelope::ok(serde_json::json!({"id": folder_id}), "ok").into_response()
 }
 
@@ -256,7 +256,7 @@ pub async fn trigger_scan(
     State(state): State<Arc<AppState>>,
     Path(folder_id): Path<i64>,
 ) -> Response {
-    // Phase 1: Get folder path while holding the lock, then release
+    // the folder's path, with the lock held only that long
     let folder_path: String = {
         let conn = state.conn.lock().await;
         match aurora_core::db::queries::get_watched_folder_path(&conn, folder_id) {
@@ -273,7 +273,7 @@ pub async fn trigger_scan(
     };
     // Lock released — other routes can proceed
 
-    // Phase 2: Open dedicated scan connection and run scan on blocking thread
+    // the scan has a connection of its own, on a thread that may wait
     let db_path = match state.db_path.clone() {
         Some(p) => p,
         None => {

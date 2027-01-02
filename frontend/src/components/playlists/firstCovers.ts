@@ -5,7 +5,7 @@ import { coverId, type CoverSong } from "@/night/covers"
 import type { ApiResponse } from "@/types"
 
 /** how many covers a picture shows */
-export const SHOWN = 3
+const SHOWN = 3
 
 /** Only asked for who was heard lately or often does a rule change with every song. */
 export const asksForPlays = (rule = "") => /played/i.test(rule)

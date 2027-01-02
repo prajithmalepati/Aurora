@@ -45,7 +45,7 @@ struct Kernel {
 }
 
 impl<S: Source> Resampled<S> {
-    pub fn new(src: S, to: SampleRate) -> Self {
+    pub(crate) fn new(src: S, to: SampleRate) -> Self {
         let kernel = Kernel::new(src.sample_rate().get(), to.get(), src.channels().get().into());
         let rate = if kernel.is_some() { to } else { src.sample_rate() };
         Self { src, rate, kernel }

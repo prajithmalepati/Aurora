@@ -1,4 +1,5 @@
 //! GET /api/history and POST /api/smart-playlists/starter.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

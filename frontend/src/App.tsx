@@ -11,6 +11,8 @@ import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
 import { followKept } from "@/stores/keptStore"
+import { followPlayed } from "@/stores/playedStore"
+import { followLibrary } from "@/mix/ground"
 import { useReveal } from "@/stores/revealStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
@@ -18,7 +20,7 @@ import { useMediaSession } from "@/hooks/useMediaSession"
 import { AppMenu } from "@/components/menu/AppMenu"
 import { SongDragChip } from "@/components/songs/SongDragChip"
 import { ScanDialog } from "@/components/scanner/ScanDialog"
-import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsOverlay"
 import { AppShell } from "@/components/layout/AppShell"
 import { Sidebar } from "@/components/layout/Sidebar"
 import { PlayerBar } from "@/components/layout/PlayerBar"
@@ -32,6 +34,10 @@ import { Cloud, HardDrive, Server } from "lucide-react"
 import type { Song } from "@/types"
 import type { Place } from "@/lib/emptyPlace"
 import { scheduleStartupUpdateCheck } from "@/lib/updater"
+import { usePhone } from "@/lib/phone"
+import { onAndroid } from "@/lib/android"
+import { followQueueEnd } from "@/lib/similar"
+import { usePhoneStore } from "@/stores/phoneStore"
 
 // Lazy-loaded views — only one renders at a time
 const fetches: (() => Promise<unknown>)[] = []
@@ -40,10 +46,10 @@ const fetches: (() => Promise<unknown>)[] = []
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as in React's own type of lazy
 function page<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
   let here: { default: T } | undefined
-  const fetch = async () => (here = await load())
+  const bring = async () => (here = await load())
   const ready = { then: (done: (m: typeof here) => void) => done(here) } as unknown as Promise<{ default: T }>
-  fetches.push(fetch)
-  return lazy(() => (here ? ready : fetch()))
+  fetches.push(bring)
+  return lazy(() => (here ? ready : bring()))
 }
 const OnlineResults = page(() => import("@/components/songs/OnlineResults").then(m => ({ default: m.OnlineResults })))
 const SongTable = page(() => import("@/components/songs/SongTable").then(m => ({ default: m.SongTable })))
@@ -51,10 +57,11 @@ const PlaylistDetail = page(() => import("@/components/playlists/PlaylistDetail"
 const MixScreen = page(() => import("@/components/mix/MixScreen").then(m => ({ default: m.MixScreen })))
 const SettingsView = page(() => import("@/components/settings/SettingsView").then(m => ({ default: m.SettingsView })))
 const AlbumsView = page(() => import("@/components/albums/AlbumsView").then(m => ({ default: m.AlbumsView })))
+const YouTubeView = page(() => import("@/components/youtube/YouTubeView").then(m => ({ default: m.YouTubeView })))
 const FoldersView = page(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
 const HistoryView = page(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
 const SmartPlaylistView = page(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
-const fetchViews = () => fetches.forEach((fetch) => void fetch().catch(() => {}))
+const fetchViews = () => fetches.forEach((bring) => void bring().catch(() => {}))
 
 const keepScroll = (key: string, scroll: number) =>
   useSongStore.setState((s) => ({ scrollPositions: { ...s.scrollPositions, [key]: scroll } }))
@@ -65,6 +72,14 @@ const viewKey = (v: ReturnType<typeof useSongStore.getState>["view"]) =>
 
 function App() {
   const [searchQuery, setSearchQuery] = useState("")
+  // on a phone All Songs has no search field until the bar at the bottom asks for it
+  const phone = usePhone()
+  const searching = usePhoneStore((state) => state.searching) && !!phone
+  const [wasSearching, setWasSearching] = useState(searching)
+  if (wasSearching !== searching) {
+    setWasSearching(searching)
+    if (!searching) setSearchQuery("")
+  }
 
   // "Show in list" is not to find its row searched away
   useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal?.place.kind === "all-songs" && setSearchQuery(""))), [])
@@ -74,6 +89,7 @@ function App() {
   const songsLoading = useSongStore((state) => state.loading)
   const songsError = useSongStore((state) => state.error)
   const lastSearch = useSongStore((state) => state.lastSearch)
+  const near = useSongStore((state) => state.near)
   const totalCount = useSongStore((state) => state.totalCount)
   const view = useSongStore((state) => state.view)
   const setView = useSongStore((state) => state.setView)
@@ -94,11 +110,11 @@ function App() {
   }, [])
 
   useEffect(() => {
-    fetchSongs()
-    fetchPlaylists()
-    fetchTags()
-    fetchAddons()
-    fetchSmartPlaylists()
+    void fetchSongs()
+    void fetchPlaylists()
+    void fetchTags()
+    void fetchAddons()
+    void fetchSmartPlaylists()
   }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchSmartPlaylists])
 
   // The user's servers, at the start and then each at its own pace
@@ -110,10 +126,18 @@ function App() {
   }, [])
 
   useEffect(followKept, [])
+  // eslint-disable-next-line aurora/no-new-effect -- the sidecar keeps the songs
+  useEffect(followPlayed, [])
+
+  // eslint-disable-next-line aurora/no-new-effect -- the queue goes on for as long as the app is there; on a phone its player sees to that
+  useEffect(() => (onAndroid ? undefined : followQueueEnd()), [])
+
+  // eslint-disable-next-line aurora/no-new-effect -- the ground follows the library for as long as the app is there
+  useEffect(followLibrary, [])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
-    restoreQueueFromServer()
+    void restoreQueueFromServer()
   }, [restoreQueueFromServer])
 
   // One-shot update check 10s after mount + apply saved zoom
@@ -126,7 +150,7 @@ function App() {
   const activeSearch = view.kind === "recently-added" ? "" : searchQuery.trim()
   useEffect(() => {
     if ((useSongStore.getState().lastSearch ?? "") === activeSearch) return
-    const timer = setTimeout(() => fetchSongs(activeSearch || undefined), 300)
+    const timer = setTimeout(() => fetchSongs(activeSearch || undefined), 120)
     return () => clearTimeout(timer)
   }, [activeSearch, fetchSongs])
 
@@ -145,7 +169,7 @@ function App() {
   // Same-nav click: scroll to top
   useEffect(() => {
     if (scrollToTop === 0) return
-    const el = document.querySelector("[data-scroll-main]") as HTMLElement | null
+    const el = document.querySelector<HTMLElement>("[data-scroll-main]")
     if (el) {
       el.scrollTo({ top: 0, behavior: "smooth" })
     }
@@ -198,16 +222,17 @@ function App() {
       content = (
         <div className="pb-4">
           <ViewHeader
-            title="All Songs"
-            {...listHeader}
-            shelf={{ songs, onPlay: handlePlaySong }}
+            title={searching ? "Search" : "All Songs"}
+            {...(searching ? {} : listHeader)}
+            // searching, no covers stand above: the room is for what is found
+            shelf={{ songs: searching ? [] : songs, onPlay: handlePlaySong }}
             pending={songsLoading}
             shuffleLabel="Shuffle all songs"
-            search={{ value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums..." }}
+            search={!phone || searching ? { value: searchQuery, onChange: setSearchQuery, placeholder: searching ? "Songs, artists, albums" : "Search titles, artists, albums, tags...", focus: searching } : undefined}
           />
           <div className="px-4 md:px-4">
           {/* Source filter chips — visible when there is another source or a filter is active */}
-          {(addons.length > 0 || servers.length > 0 || sourceFilter !== null) && (
+          {(addons.some((a) => !a.built_in) || servers.length > 0 || sourceFilter !== null) && (
             <div className="flex items-center gap-2 px-4 mb-4 flex-wrap">
               <SourceFilterChip
                 label="All Sources"
@@ -241,6 +266,7 @@ function App() {
             </div>
           )}
           <OnlineResults searchQuery={searchQuery} source={sourceFilter} />
+          {near && lastSearch && <p role="status" className="px-4 pb-3 text-[13px] text-[var(--text-2)]">Nothing is called “{lastSearch}”. These come close:</p>}
           <SongTable
             songs={songs}
             // typing on from nothing found: what it says stays until the answer is there
@@ -282,6 +308,8 @@ function App() {
       content = <FoldersView />
     } else if (shown.kind === "albums") {
       content = <AlbumsView />
+    } else if (shown.kind === "youtube") {
+      content = <YouTubeView />
     } else {
       content = <SettingsView />
     }
@@ -327,6 +355,7 @@ function App() {
         position="bottom-right"
         theme="dark"
         offset={{ bottom: "calc(var(--night-dock, 88px) + 16px)", right: 16 }}
+        mobileOffset={{ bottom: "calc(var(--night-dock, 88px) + 8px)", left: 16, right: 16 }}
         toastOptions={{
           style: { background: "var(--panel)", color: "var(--text)", fontFamily: "inherit" },
           actionButtonStyle: { height: 30, padding: "0 12px", borderRadius: 15, fontSize: 13, fontWeight: 600, background: "var(--fill-2)", color: "var(--text)" },

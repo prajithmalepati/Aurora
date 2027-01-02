@@ -3,17 +3,17 @@
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { carried, indexAfter, landing, type Way } from "./carry"
-import { coverId, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
+import { coverId, coverLimit, distinct, MAX_COVERS, nearSongs, type CoverSong } from "./covers"
 import type { Levels } from "./levels"
 import type { ShelfSongs } from "./shelf"
 import type { Chrome, GlassBox, Ground, Pointer, Scene, SceneCover, SceneFrame, SceneSong, ShelfPlace, TargetBox } from "./scene"
 
 export type StageScene = Pick<
   Scene,
-  | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
-  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPanel" | "setPointer" | "setPress"
+  | "gpu" | "setCovers" | "setFloor" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
+  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPointer" | "setPress"
   | "wake" | "redraw" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
-  | "setHeld" | "placeAt" | "layers"
+  | "setHeld" | "placeAt" | "layers" | "stride" | "push" | "unpush"
 >
 
 export type GlassKey = GlassBox["key"]
@@ -46,7 +46,8 @@ interface Pane {
 export interface StageOptions {
   /** the smooth playhead, asked every frame */
   position: () => number
-  loadLevels: (songId: number) => Promise<Levels | null>
+  /** tells a song's levels, again whenever there is more of them; returns what ends it */
+  followLevels: (song: Song, hear: (levels: Levels | null) => void) => () => void
 }
 
 /** ms a wall's covers are held after it has gone */
@@ -65,12 +66,14 @@ export class Stage {
   private songs: SceneSong[] = []
   /** the cover in the hand: its middle, how far that is from the pointer, its size, and the place it would stand in */
   private grip: { x: number; y: number; dx: number; dy: number; size: number; place: number } | null = null
-  private picked: SceneCover[] = []
+  /** songs from all over the library, whose covers lie on the ground */
+  private library: CoverSong[] = []
   /** which pictures the scene holds */
   private held = ""
   /** fewer than MAX_COVERS where the graphics cannot hold so many */
   private most = MAX_COVERS
-  private asked = new Set<number>()
+  /** what ends the following of each song's levels */
+  private followed = new Map<number, () => void>()
   private panes = new Map<GlassKey, Pane>()
   private mini: Element | null = null
   private chrome = ""
@@ -80,7 +83,12 @@ export class Stage {
   /** what was last said to come: a page on its way out may still find its songs */
   private said: Ground = "wall"
   private titleTop = Infinity
+  private art: SceneCover[] = []
   private shelfPlace: ShelfPlace | null = null
+  /** a phone's library lies over the page */
+  private over = false
+  /** the first start has the song page's own covers, on this line */
+  private wholeFoot: number | null = null
   private wallLeaves: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<(frame: SceneFrame) => void>()
   private copies = new Set<(scene: HTMLCanvasElement) => void>()
@@ -91,6 +99,11 @@ export class Stage {
     this.options = options
   }
 
+  /** The scene for what stands on a page: nobody while something lies over the page. */
+  private get page(): StageScene | null {
+    return this.over ? null : this.scene
+  }
+
   get gpu(): boolean {
     return this.scene?.gpu ?? false
   }
@@ -99,20 +112,21 @@ export class Stage {
     this.scene = scene
     this.held = this.chrome = ""
     this.most = MAX_COVERS
-    this.asked.clear()
+    this.unfollow()
     useStage.setState({ flat: !scene.gpu })
     scene.setPosition(this.options.position)
     this.feed()
     this.measure()
     scene.lift(useStage.getState().lifted)
-    if (this.shelfPlace) scene.setShelfPlace(this.shelfPlace)
+    this.pushPlace()
     scene.setTitleTop(this.titleTop)
-    scene.setGround(this.coming)
-    if (this.shelf) scene.setShelf(this.shelf.songs, this.shelf.at)
+    this.page?.setGround(this.coming)
+    if (this.shelf) this.page?.setShelf(this.shelf.songs, this.shelf.at)
   }
 
   detach(): void {
     this.putBack()
+    this.unfollow()
     this.scene = null
     this.last = null
   }
@@ -192,6 +206,18 @@ export class Stage {
     this.scene?.setHeld({ index: held.to, place, x, y, size })
   }
 
+  stride(): number {
+    return this.scene?.stride() ?? 0
+  }
+
+  push(along: number, down: number): void {
+    this.scene?.push(along, down)
+  }
+
+  unpush(speed: number): void {
+    this.scene?.unpush(speed)
+  }
+
   setPlaying(playing: boolean): void {
     this.scene?.setPlaying(playing)
   }
@@ -200,23 +226,39 @@ export class Stage {
   setWall(covers: SceneCover[], boxes: TargetBox[], head: number, expected = covers.length): void {
     // one that was here already may be measured again while the next page is on its way: that says nothing
     const arrives = !this.wall
-    if (arrives) this.scene?.setGround((this.coming = "wall"))
+    if (arrives) this.page?.setGround((this.coming = "wall"))
     this.wall = { covers, boxes, head, expected }
     clearTimeout(this.wallLeaves)
     this.pushCovers()
-    // a wall that is on its way out stays out
-    this.scene?.setBoxes(this.coming === "none" ? [] : boxes)
+    this.page?.setBoxes(this.standingBoxes(boxes))
     // the page before it had covers of its own: nobody else will take them over
     if (arrives && !this.shelf) this.dropShelf()
     this.measure()
   }
 
+  /** A wall that is on its way out stays out. */
+  private standingBoxes(boxes: TargetBox[]): TargetBox[] {
+    return this.coming === "wall" ? boxes : []
+  }
+
   clearWall(): void {
     this.wall = null
-    this.scene?.setBoxes([])
+    this.page?.setBoxes([])
     // its covers are held until they have faded out
     this.wallLeaves = setTimeout(() => this.pushCovers(), WALL_GRACE)
     this.measure()
+  }
+
+  /** Some songs of the library, whose covers lie on the ground of every page whatever is queued. */
+  setLibrary(songs: CoverSong[]): void {
+    this.library = songs
+    this.pushCovers()
+  }
+
+  /** What lies there while the library has no covers. */
+  setArt(covers: SceneCover[]): void {
+    this.art = covers
+    this.pushCovers()
   }
 
   /** Covers are named differently now: look at them all again. */
@@ -236,10 +278,6 @@ export class Stage {
     this.scene?.setPress(id)
   }
 
-  setPanel(open: boolean): void {
-    this.scene?.setPanel(open)
-  }
-
   setAside(on: boolean): void {
     this.scene?.setAside(on)
   }
@@ -251,12 +289,30 @@ export class Stage {
   }
 
   /** Which kind of page comes: said by the press that asks for it, and by a page that turns out to have no covers.
-   *  Covers stay only for another page that has some; a wall's leave with the press, before its page does. */
+   *  Covers stay only for another page that has some; a wall's leave with the press, together with its page. */
   expect(ground: Ground): void {
     this.said = this.coming = ground
-    this.scene?.setGround(ground)
-    if (this.wall) this.scene?.setBoxes(ground === "none" ? [] : this.wall.boxes)
+    // out of sight, the old page's covers have nobody to turn to the new ones
+    if (this.over) this.shelf = null
+    this.page?.setGround(ground)
+    if (this.wall) this.page?.setBoxes(this.standingBoxes(this.wall.boxes))
     if (ground !== "covers") this.dropShelf()
+  }
+
+  /** What stands on the page goes while a phone's library lies over it, and comes back when that goes. */
+  setOver(on: boolean): void {
+    if (on === this.over) return
+    if (on) {
+      this.page?.setBoxes([])
+      this.page?.setShelf(null)
+      this.page?.setGround("none")
+      this.over = true
+      return
+    }
+    this.over = false
+    this.page?.setGround(this.coming)
+    if (this.wall) this.page?.setBoxes(this.standingBoxes(this.wall.boxes))
+    if (this.shelf) this.page?.setShelf(this.shelf.songs, this.shelf.at)
   }
 
   /** The songs of a page, whose covers stand above its list; null when the page goes. */
@@ -265,22 +321,18 @@ export class Stage {
       this.shelf = null
       // between two pages with covers they stay, and turn to the new songs
       if (this.said === "none") this.expect("none")
-      else if (this.coming !== "covers") this.scene?.setShelf(null)
+      else if (this.coming !== "covers") this.page?.setShelf(null)
       return
     }
     this.coming = "covers"
     this.shelf = { songs, at }
-    this.scene?.setShelf(songs, at)
+    this.page?.setShelf(songs, at)
   }
 
-  /** Whether the ground of a page is seen: a wall that comes now rises from it. */
-  get groundInSight(): boolean {
-    return (this.last?.shore.a ?? 0) > 0.02
-  }
 
   private dropShelf(): void {
     this.shelf = null
-    this.scene?.setShelf(null)
+    this.page?.setShelf(null)
   }
 
   turnShelf(index: number): void {
@@ -290,7 +342,18 @@ export class Stage {
 
   setShelfPlace(place: ShelfPlace): void {
     this.shelfPlace = place
-    this.scene?.setShelfPlace(place)
+    this.pushPlace()
+  }
+
+  /** The covers stand as large as in the song page, not lower than `foot`; null: in the page's room again. */
+  standWhole(foot: number | null): void {
+    this.wholeFoot = foot
+    this.pushPlace()
+  }
+
+  private pushPlace(): void {
+    const place = this.wholeFoot === null ? this.shelfPlace : { x: 0, foot: this.wholeFoot, size: 1, whole: true }
+    if (place) this.scene?.setShelfPlace(place)
   }
 
   /** Where the words under the song page's cover begin; Infinity without words. */
@@ -383,18 +446,23 @@ export class Stage {
     else this.scene?.setSong(this.songs, this.index, this.loop)
   }
 
-  /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than `most`. */
-  private coversToHold(): SceneCover[] {
-    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked, this.loop, this.most))
-    const near = distinct(nearSongs(this.queue, this.index, this.loop), 0, MAX_COVERS)
-    const wall = this.wall.covers
-    const onWall = new Set(wall.map((c) => c.id))
-    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, this.most)
+  /** The queue's nearest, the wall's, and those on the ground as far as there is room: never more than `most`. */
+  private coversToHold(ground: SceneCover[]): SceneCover[] {
+    // a phone holds fewer, and is turned while it runs
+    const limit = Math.min(coverLimit(), this.most)
+    const held = new Map<string, SceneCover>()
+    // the playing song's surroundings before all, then what stands on the wall, then what lies on the ground
+    for (const covers of [distinct(nearSongs(this.queue, this.index, this.loop)), this.wall?.covers ?? [], ground]) {
+      for (const cover of covers) if (!held.has(cover.id)) held.set(cover.id, cover)
+    }
+    return [...held.values()].slice(0, limit)
   }
 
   private pushCovers(): void {
     if (!this.scene) return
-    const covers = this.coversToHold()
+    const ground = this.library.length ? distinct(this.library) : this.art
+    this.scene.setFloor(ground)
+    const covers = this.coversToHold(ground)
     // a new address (another port, another picture) counts as a change; another order does not
     const held = covers.map((c) => `${c.id} ${c.thumbUrl}`).sort().join("\n")
     if (held === this.held) return
@@ -407,7 +475,7 @@ export class Stage {
       this.scene.setCovers([])
       return this.pushCovers()
     }
-    if (this.wall) this.scene.setBoxes(this.wall.boxes)
+    if (this.wall) this.scene.setBoxes(this.standingBoxes(this.wall.boxes))
     // a bigger renderer is a new one, and it may not be granted
     useStage.setState({ flat: !this.scene.gpu })
   }
@@ -415,11 +483,18 @@ export class Stage {
   private askLevels(): void {
     if (!this.scene || !this.queue.length) return
     const near = [this.queue[this.index], this.queue[(this.index + 1) % this.queue.length]]
-    const ids = new Set(near.flatMap((s) => (s ? [s.id] : [])))
-    for (const id of ids) {
-      if (this.asked.has(id)) continue
-      void this.options.loadLevels(id).then((levels) => this.scene?.setLevels(id, levels))
+    this.unfollow(new Set(near.flatMap((s) => (s ? [s.id] : []))))
+    for (const song of near) {
+      if (!song || this.followed.has(song.id)) continue
+      this.followed.set(song.id, this.options.followLevels(song, (levels) => this.scene?.setLevels(song.id, levels)))
     }
-    this.asked = ids
+  }
+
+  private unfollow(but?: Set<number>): void {
+    for (const [id, end] of this.followed) {
+      if (but?.has(id)) continue
+      end()
+      this.followed.delete(id)
+    }
   }
 }

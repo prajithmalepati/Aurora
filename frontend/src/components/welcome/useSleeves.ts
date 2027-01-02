@@ -1,10 +1,12 @@
-/* The sleeves of the first start. They begin empty; the covers the import finds fill those ahead, and the carousel turns to
-   one after the other. */
+/* The carousel of the first start. It goes slowly from painting to painting; the covers the import finds take the places
+   ahead, and it turns to one after the other. */
 import { useEffect, useRef, useState } from "react"
 import { api } from "@/lib/api"
 import { stage } from "@/night/appStage"
 import type { ApiResponse, Song } from "@/types"
-import { BEFORE, news, sleeves, type Found } from "./sleeves"
+import { PAINTINGS } from "./paintings"
+import { news, sleeves, START, type Found } from "./sleeves"
+import { stroll, type Stroll } from "./stroll"
 
 /** ms between two covers; faster when many wait */
 const PACE = 900
@@ -16,18 +18,46 @@ const LAST = 4
 /** how often the newest songs are asked for */
 const ASK = 900
 
-/** `front` is the cover in the middle, `seen` how many have been there. */
-export function useSleeves(running: boolean): { front: Found | null; seen: number; settled: boolean } {
+interface Sleeves {
+  /** the cover in the middle */
+  front: Found | null
+  /** how many have been there */
+  seen: number
+  settled: boolean
+  turnTo: Stroll["turnTo"]
+}
+
+export function useSleeves(running: boolean): Sleeves {
   const [found, setFound] = useState<Found[]>([])
   const [seen, setSeen] = useState(0)
   const [asked, setAsked] = useState(false)
   const known = useRef(new Set<string>())
-  const at = useRef(BEFORE - 1)
+  /** the place in front, and the last one that had a painting in front */
+  const at = useRef(START)
+  const painted = useRef(START)
 
   useEffect(() => {
-    stage.setShelf(sleeves(found), at.current)
+    stage.setShelf(sleeves(found, painted.current), at.current)
   }, [found])
-  useEffect(() => () => stage.setShelf(null), [])
+  useEffect(() => {
+    stage.setArt(PAINTINGS)
+    return () => {
+      stage.setShelf(null)
+      stage.setArt([])
+    }
+  }, [])
+
+  const idle = !running && !found.length
+  const walk = useRef<Stroll | null>(null)
+  // eslint-disable-next-line aurora/no-new-effect -- the scene turns the covers, and a clock says when
+  useEffect(() => {
+    if (!idle) return
+    walk.current = stroll(at.current, (to) => { at.current = painted.current = to })
+    return () => {
+      walk.current?.stop()
+      walk.current = null
+    }
+  }, [idle])
 
   // ask while the import runs, and once more when it has ended
   const ran = useRef(false)
@@ -61,7 +91,7 @@ export function useSleeves(running: boolean): { front: Found | null; seen: numbe
     const timer = setTimeout(
       () => {
         const next = running || left <= LAST ? seen + 1 : found.length - LAST
-        at.current = BEFORE + next - 1
+        at.current = painted.current + next
         stage.turnShelf(at.current)
         setSeen(next)
       },
@@ -70,5 +100,5 @@ export function useSleeves(running: boolean): { front: Found | null; seen: numbe
     return () => clearTimeout(timer)
   }, [left, seen, found.length, running])
 
-  return { front: found[seen - 1] ?? null, seen, settled: asked && left < 1 }
+  return { front: found[seen - 1] ?? null, seen, settled: asked && left < 1, turnTo: (x, y) => walk.current?.turnTo(x, y) }
 }

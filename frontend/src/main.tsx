@@ -1,6 +1,16 @@
 import './index.css'
+import './phone.css'
+import { onAndroid } from '@/lib/android'
+import { followWindow, installAndroid } from '@/lib/androidWindow'
+import { markPhone } from '@/lib/phone'
 import { waitForSidecar } from '@/lib/sidecarEvents'
 import { start } from '@/start'
+
+if (onAndroid) {
+  installAndroid()
+  followWindow()
+}
+markPhone(document.documentElement)
 
 // Suppress the default browser context menu globally in production builds.
 // Exempt editable targets so right-click → paste works in inputs/textareas.

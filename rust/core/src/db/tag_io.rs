@@ -13,6 +13,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::queries::chrono_now;
+use crate::scanner::artists::cut;
 
 pub const FORMAT: &str = "aurora-tags";
 pub const VERSION: i64 = 1;
@@ -147,7 +148,12 @@ struct Row {
     has_file: bool,
 }
 
-/// The library's songs by path, and by title and artist for finding one again without it.
+/// Up to 2.3 a document named the first artist of a song only.
+fn first_name(artist: &str) -> String {
+    cut(artist).first().map(|name| name.to_lowercase()).unwrap_or_default()
+}
+
+/// The library's songs by path, and by title and first artist for finding one again without it.
 pub(super) struct Library {
     pub(super) by_path: HashMap<String, i64>,
     by_name: HashMap<(String, String), Vec<Row>>,
@@ -157,7 +163,8 @@ impl Library {
     pub(super) fn read(conn: &Connection) -> Result<Self> {
         let mut library = Library { by_path: HashMap::new(), by_name: HashMap::new() };
         let mut stmt = conn.prepare(
-            "SELECT id, file_path, title, artist, duration, COALESCE(album_tag, album) FROM songs WHERE source <> 'server:0' ORDER BY id",
+            "SELECT id, file_path, title, artist, duration, COALESCE(album_tag, album) FROM songs \
+             WHERE source <> 'server:0' AND missing_since IS NOT 'heard' ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -177,18 +184,18 @@ impl Library {
             }
             library
                 .by_name
-                .entry((title.unwrap_or_default().to_lowercase(), artist.unwrap_or_default().to_lowercase()))
+                .entry((title.unwrap_or_default().to_lowercase(), first_name(&artist.unwrap_or_default())))
                 .or_default()
                 .push(Row { id, album: album.unwrap_or_default().to_lowercase(), duration, has_file });
         }
         Ok(library)
     }
 
-    /// Every song of this title and artist, of a duration close to it and on this album where one is named.
+    /// Every song of this title and first artist, of a duration close to it and on this album where one is named.
     /// Where the song had a file, or had none, those of the same sort are taken before the others.
     pub(super) fn find(&self, title: &str, artist: &str, album: Option<&str>, duration: Option<f64>, had_file: bool) -> Vec<i64> {
         let album = album.map(str::to_lowercase);
-        let Some(named) = self.by_name.get(&(title.to_lowercase(), artist.to_lowercase())) else {
+        let Some(named) = self.by_name.get(&(title.to_lowercase(), first_name(artist))) else {
             return Vec::new();
         };
         let close: Vec<&Row> = named
@@ -299,7 +306,7 @@ pub fn preview_import(conn: &Connection, doc: &TagDocument) -> Result<ImportSumm
 /// Apply the import in one transaction. Only creates tags and adds links.
 pub fn apply_import(conn: &Connection, doc: &TagDocument) -> Result<ImportSummary> {
     let Plan { summary, pairs } = plan(conn, doc)?;
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     let now = chrono_now();
     for name in &summary.new_tags {
         conn.execute(
@@ -427,6 +434,18 @@ mod tests {
         // its own file changes nothing
         let s = apply_import(&conn, &export_tags(&conn).unwrap()).unwrap();
         assert_eq!((s.adds, s.already_present), (0, 3));
+    }
+
+    #[test]
+    fn a_document_of_2_3_named_the_first_artist_only() {
+        let conn = open_memory().unwrap();
+        song(&conn, 1, "Low Tide", "AC/DC", Some(100), "/new/a.mp3");
+        song(&conn, 2, "High Tide", "Ava & Ben", Some(100), "/new/b.mp3");
+        let d = doc(vec![
+            entry("/old/a.mp3", "Low Tide", "AC", Some(100.0), &["x"]),
+            entry("/old/b.mp3", "High Tide", "Ava", Some(100.0), &["x"]),
+        ]);
+        assert_eq!(apply_import(&conn, &d).unwrap().adds, 2);
     }
 
     #[test]
