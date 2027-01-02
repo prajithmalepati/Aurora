@@ -52,6 +52,8 @@ export function shrinker(got: (picture: ImageData) => void): Shrinker {
     }
     buffer = gl.createBuffer()
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
+    // as STREAM_READ the browser has a copy ready; of any other kind a phone waited 6 ms. Chrome on Windows warns of it
+    // in the console and is as fast all the same
     gl.bufferData(gl.PIXEL_PACK_BUFFER, wide * high * 4, gl.STREAM_READ)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
   }
