@@ -214,13 +214,14 @@ async function youTube() {
   await words("YouTube in Settings")
   await page(`document.querySelector("[data-yt-dlp-file]")?.parentElement.scrollIntoView({ block: "center" }); return true`)
   await picture("61-youtube-on")
-  // one by one: a slow emulator needs longer for three than the window has for an answer
-  const found = []
-  for (const word of ["one", "two", "three"])
-    found.push(await page(`const from = performance.now(); const r = await (await fetch(window.__AURORA_BASE_URL__ + "/api/addons/aurora.youtube/search?q=${word}", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } })).json()
-      return { title: r.data?.tracks?.[0]?.title ?? JSON.stringify(r).slice(0, 200), ms: Math.round(performance.now() - from) }`))
+  // one by one: a slow emulator needs long for three. The first goes to two sites and back, which may take half a minute
+  await page(`window.__found = []; void (async () => { for (const word of ["is all well", "two", "three"]) { const from = performance.now()
+    const r = await (await fetch(window.__AURORA_BASE_URL__ + "/api/addons/aurora.youtube/search?q=" + encodeURIComponent(word), { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } })).json()
+    window.__found.push({ title: r.data?.tracks?.[0]?.title ?? JSON.stringify(r).slice(0, 200), ms: Math.round(performance.now() - from) }) } })(); return true`)
+  await until("three searches are answered", `return window.__found.length === 3`, 60)
+  const found = await page(`return window.__found`)
   log("three searches:", q(found))
-  check(`Python has what yt-dlp needs (${found[0]?.title ?? found[0]})`, found.every((f) => f?.title === "All well"))
+  check(`Python has what yt-dlp needs (${found[0]?.title ?? found[0]})`, found.length === 3 && found.every((f) => f.title === "All well"))
   const heard = (await call("/songs"))?.find((s) => s.title === "Tone 1")
   await page(`await fetch(window.__AURORA_BASE_URL__ + "/api/songs/${heard?.id}/played", { method: "POST", headers: { "X-Aurora-Token": window.__AURORA_TOKEN__, "Content-Type": "application/json" }, body: JSON.stringify({ started_at: Math.floor(Date.now() / 1000) - 600, listened_ms: 200000 }) }); return true`)
   await library("YouTube")

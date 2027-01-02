@@ -1,6 +1,6 @@
 """In place of yt-dlp in the phone's checks: it knows a song on the phone, one that is not, and one that is like both, all
-a tone from this project's own files. Before it answers it does what the real one needs of Python: a secure connection,
-a second thread, and the modules that are not Python."""
+a tone from this project's own files. Asked whether all is well it first does what the real one needs of Python: a secure
+connection, a second thread, and the modules that are not Python."""
 import ctypes
 import hashlib
 import json
@@ -44,6 +44,18 @@ def song(number, title, seconds=60):
     return {'id': f'aaaaaaaaaa{number}', 'title': title, 'channel': 'Test Tones - Topic', 'duration': seconds, 'live_status': None, 'thumbnails': []}
 
 
+def checked():
+    with ThreadPoolExecutor(2) as threads:
+        good = threads.submit(reached, 'https://example.com')
+        wrong = threads.submit(refused, 'https://wrong.host.badssl.com')
+        parts = {
+            'secure': good.result() == 200, 'refuses': wrong.result(),
+            'sums': hashlib.sha256(zlib.compress(b'a')).digest_size == 32, 'ctypes': ctypes.sizeof(ctypes.c_void_p) == 8,
+            'programs': subprocess.run(['/system/bin/echo', 'a'], capture_output=True).stdout == b'a\n',
+        }
+    return 'All well' if all(part is True for part in parts.values()) else f'Not well: {parts}'
+
+
 def main():
     what = sys.argv[-1]
     if what == '--version':
@@ -55,15 +67,8 @@ def main():
     if not what.startswith('ytsearch'):
         print(json.dumps({'url': TONE, 'ext': 'm4a', 'live_status': 'not_live'}))
         return
-    with ThreadPoolExecutor(2) as threads:
-        good = threads.submit(reached, 'https://example.com')
-        wrong = threads.submit(refused, 'https://wrong.host.badssl.com')
-        parts = {
-            'secure': good.result() == 200, 'refuses': wrong.result(),
-            'sums': hashlib.sha256(zlib.compress(b'a')).digest_size == 32, 'ctypes': ctypes.sizeof(ctypes.c_void_p) == 8,
-            'programs': subprocess.run(['/system/bin/echo', 'a'], capture_output=True).stdout == b'a\n',
-        }
-    title = 'All well' if all(part is True for part in parts.values()) else f'Not well: {parts}'
+    # every other search is answered at once, whatever those sites do
+    title = checked() if 'is all well' in what else 'All well'
     # one of the songs on the phone is there too, by its name
     known = [song(3, 'Tone 1', 75)] if 'Tone 1' in what else []
     print(json.dumps({'entries': [*known, song(1, title)]}))

@@ -40,9 +40,9 @@ const hold = async (text) => {
   await sleep(2)
 }
 /** A real tap, so that the keyboard opens as it does for a finger. */
-async function finger(selector) {
+async function finger(selector, ms = 0) {
   const at = await page(`const r = document.querySelector(${q(selector)})?.getBoundingClientRect(); return r && { x: Math.round((r.x + r.width / 2) * devicePixelRatio), y: Math.round((r.y + r.height / 2) * devicePixelRatio) }`)
-  if (at?.x) sh(`input tap ${at.x} ${at.y}`)
+  if (at?.x) sh(ms ? `input swipe ${at.x} ${at.y} ${at.x} ${at.y} ${ms}` : `input tap ${at.x} ${at.y}`)
   await sleep(3)
 }
 /** What the page was told of fingers, and which place of the bar it is at. */
@@ -153,6 +153,10 @@ async function upright() {
   log("told:", pulled)
   check("a finger pulls the menu down and it closes", / move /.test(pulled) && !/click/.test(pulled) && (await page(`return !document.querySelector(".app-menu") && document.visibilityState === "visible"`)) === true)
   await hold("Night on Bald Mountain")
+  // Android sends no click after a press as long as this
+  await finger('[role="menu"] [data-item="playlists"]', 1200)
+  check("a slow press opens the playlists too", (await playlists()).open === true)
+  await back()
   await tap('[role="menu"] [role="menuitem"]', "Edit details")
   await picture("08-dialog")
   // Back puts the keyboard away first, on some versions of Android together with the dialog
