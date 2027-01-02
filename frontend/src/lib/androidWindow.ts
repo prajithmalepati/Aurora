@@ -3,6 +3,7 @@
 import { addPluginListener, invoke } from "@tauri-apps/api/core"
 import { PLUGIN } from "@/lib/android"
 import { back, keepPlaces } from "@/lib/androidBack"
+import { pressSlowly } from "@/lib/slowPress"
 import { stage } from "@/night/appStage"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -42,5 +43,6 @@ async function followPhone(): Promise<void> {
 
 export function followWindow(): void {
   keepPlaces()
+  pressSlowly()
   void followPhone().catch((e) => console.warn(`[android] window: ${String(e)}`))
 }
