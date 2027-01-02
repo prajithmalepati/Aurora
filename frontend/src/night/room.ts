@@ -1,6 +1,6 @@
 /* The WebGL2 renderer. It draws one frame description and keeps nothing about the music or the songs. */
 import type { RGB } from "./palette"
-import { COLS, DEPTH, FLOOR_LAYERS, ROWS, STRIDE } from "./floor"
+import { CELL, COLS, DEPTH, FLOOR_LAYERS, ROWS, STRIDE } from "./floor"
 import * as S from "./shaders"
 
 /** A cover standing on the ground in Now Playing. */
@@ -70,6 +70,9 @@ export interface RoomFrame {
   land: RGB
   sprites: Sprite[]
   glass: GlassPane[]
+  /** how strongly the edge of a pane bends what lies under it, how wide that edge is (px), how much clearer than `frost`
+   *  its middle is, and how much bright things are held back, for the words on it */
+  lens: [number, number, number, number]
   hor: number
   head: number
   bloom: number
@@ -80,7 +83,8 @@ export interface RoomFrame {
 export interface Room {
   /** how many different covers the wall can hold */
   readonly layers: number
-  size(w: number, h: number, d: number): void
+  /** `d`: pixels of the picture for each of the page; `out`: those of the canvas, and of the glass on it */
+  size(w: number, h: number, d: number, out?: number): void
   draw(frame: RoomFrame): void
   /** a 144×144 picture for a wall layer */
   thumb(layer: number, source: HTMLCanvasElement): void
@@ -137,7 +141,8 @@ interface Instances {
   vao: WebGLVertexArrayObject
   b: WebGLBuffer
 }
-type Targets = Record<"s" | "q" | "b" | "a" | "a2", Target>
+/** `c`: the finished picture, where it is laid over more pixels than it has */
+type Targets = Record<"s" | "q" | "b" | "a" | "a2", Target> & { c?: Target }
 
 /** The floor's pictures outlive a renderer that is rebuilt for more covers: what lies on the ground must not change
  *  while it is looked at. */
@@ -328,6 +333,8 @@ export function createRoom(
   let W = 0
   let H = 0
   let D = 0
+  /** pixels of the canvas for each of the page */
+  let O = 0
   let T: Targets | null = null
   let skyOK = false
   let tick = 0
@@ -342,7 +349,7 @@ export function createRoom(
     floors.delete(gl)
     res = build(gl, tiles, layers)
     T = null
-    W = H = D = 0
+    W = H = D = O = 0
     skyOK = false
     lost = false
     options.onRestore?.()
@@ -378,14 +385,18 @@ export function createRoom(
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
   }
 
-  function size(w: number, h: number, d: number) {
-    if (lost || (w === W && h === H && d === D && T)) return
+  function size(w: number, h: number, d: number, out = d) {
+    if (lost || (w === W && h === H && d === D && out === O && T)) return
     W = w
     H = h
     D = d
+    O = out
     // at least 8 px, so that the eighth-size bloom target exists even in a window of no size
-    const w2 = (canvas.width = Math.max(8, Math.round(w * d)))
-    const h2 = (canvas.height = Math.max(8, Math.round(h * d)))
+    const px = (length: number, each: number) => Math.max(8, Math.round(length * each))
+    const w2 = px(w, d)
+    const h2 = px(h, d)
+    canvas.width = px(w, out)
+    canvas.height = px(h, out)
     gl.activeTexture(gl.TEXTURE0)
     res.drop(T)
     const { target, HDR, SCENE } = res
@@ -396,6 +407,7 @@ export function createRoom(
       b: target(w2 >> 3, h2 >> 3, HDR, false),
       a: target(sky.w, sky.h, HDR, true),
       a2: target(sky.w, sky.h, HDR, true),
+      ...(out !== d && { c: target(w2, h2, gl.RGBA8, false) }),
     }
     skyOK = false
   }
@@ -414,7 +426,7 @@ export function createRoom(
   function draw(f: RoomFrame) {
     if (lost || !T) return
     const { programs: p, noise, env, empty, wall, ground, thumbs, floor, hi, sharp } = res
-    const R = [canvas.width, canvas.height]
+    const R = [T.s.w, T.s.h]
 
     const base = { ...f.u, uNoise: 2, uSky: 1, uEnv: 3, uSkyLod: Math.log2(T.a.w / SKY_MIN) }
     bind(2, noise)
@@ -455,8 +467,17 @@ export function createRoom(
       onGround()
       gl.bindVertexArray(ground.vao)
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, floor)
-      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uRim: f.hor, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ROWS * COLS)
+      set(p.tile, { uFade: f.fieldFade, uFog: f.around ? 6500 : 1700, uMir: f.hor, uRim: f.hor, uRoll: [f.floor.roll % DEPTH, DEPTH] })
+      const [left, near] = f.floor.at
+      // in a wide window the floor ends well below the horizon: where the fog is thin the same covers lie again behind
+      // these and beside them
+      const more = f.around && W > 600
+      for (const far of more ? [1, 0] : [0]) {
+        for (const side of more ? [-1, 1, 0] : [0]) {
+          set(p.tile, { uCopy: [left + side * COLS * CELL, near - far * DEPTH] })
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ROWS * COLS)
+        }
+      }
     }
     if (f.wallFade > 0.003 && f.count) {
       before()
@@ -464,7 +485,7 @@ export function createRoom(
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
       gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.tiles, 0, f.count * 8)
-      set(p.tile, { ...f.wall, uTilt: f.tilt, uFade: f.wallFade, uLean: 0, uFog: 1e5, uCopy: [0, 0], uRoll: [0, 0] })
+      set(p.tile, { ...f.wall, uTilt: f.tilt, uFade: f.wallFade, uFog: 1e5, uCopy: [0, 0], uRoll: [0, 0] })
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count)
     }
     onGround()
@@ -505,20 +526,27 @@ export function createRoom(
     if (glow) {
       into(T.b)
       gl.useProgram(p.blm.p)
-      set(p.blm, { uH: 1, uStart: 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr })
+      set(p.blm, { uH: 1, uStart: 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr, uWide: 1 })
       full()
       bind(3, T.b.t)
     }
-    into(null)
+    into(T.c ?? null)
     gl.useProgram(p.comp.p)
     set(p.comp, { uS: 0, uB: 3, uRes: R, uBloom: glow ? f.bloom : 0, uK: D, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2]], uLand: f.land, uList: [f.list[0] * D, f.list[1] * D, f.list[2], f.list[3] * D], uWater: [f.hor * D, f.around ? 1 : 0] })
     full()
+    if (T.c) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.c.f)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+      gl.blitFramebuffer(0, 0, T.c.w, T.c.h, 0, 0, canvas.width, canvas.height, gl.COLOR_BUFFER_BIT, gl.LINEAR)
+      into(null)
+    }
     if (!glass) return
     gl.enable(gl.BLEND)
     gl.useProgram(p.gls.p)
-    set(p.gls, { uH: 1, uStart: 1, uRes: R, uK: D, uTint: f.tint })
+    bind(0, T.s.t)
+    set(p.gls, { uS: 0, uH: 1, uStart: 1, uRes: [canvas.width, canvas.height], uK: O, uWide: O / D, uTint: f.tint, uLens: f.lens })
     for (const b of f.glass) {
-      set(p.gls, { uG: [b.x * D, b.y * D, b.w * D, b.h * D], uGp: [b.rx * D, b.frost, b.a, b.n], uRy: b.ry * D })
+      set(p.gls, { uG: [b.x * O, b.y * O, b.w * O, b.h * O], uGp: [b.rx * O, b.frost, b.a, b.n], uRy: b.ry * O })
       quad()
     }
   }

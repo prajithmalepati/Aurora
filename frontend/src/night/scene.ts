@@ -17,7 +17,7 @@ import {
 } from "./palette"
 import { rgb } from "./ink"
 import type { Aurora } from "./shaders"
-import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
+import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomFrame, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
 import { changing, depth, GROUND, inSight, oneMove, Shelf, STANDS, type ShelfSongs } from "./shelf"
 import { glide, spring, step, type Spring } from "./spring"
@@ -30,6 +30,11 @@ export type Ground = "covers" | "wall" | "none"
 
 /** The large picture of a cover that did not come is asked for again after this. */
 const AGAIN_MS = 5000
+
+/** see RoomFrame.lens */
+const LENS: RoomFrame["lens"] = [1.2, 24, 0.9, 18]
+/** a phone's panes are small and lie on the dim end of the ground: clearer, or they are gray cards */
+const PHONE_LENS: RoomFrame["lens"] = [2.1, 32, 2.1, 9]
 
 /** what people may turn down or off in the look */
 export interface Look {
@@ -340,9 +345,6 @@ const AHEAD = 5
 const IN_REACH = [-3, -2, -1, 1, 2, 3]
 /** how much larger a cover in the hand is */
 const IN_HAND = 0.08
-/** With the sky all around, how much the ground of a page climbs: so its covers reach the horizon, and are seen from
- *  further above */
-const LEAN = 0.09
 /** px between the current cover and the words under it, and above it */
 const TITLE_GAP = 6
 const HEADROOM = 24
@@ -421,6 +423,7 @@ export class Scene {
   private width = 1
   private height = 1
   private dpr = 1
+  private glassDpr = 0
   private head = 0
   private mini: Rect = { x: 0, y: 0, width: 48, height: 48 }
   private glassBoxes: GlassBox[] = []
@@ -638,10 +641,12 @@ export class Scene {
     this.wake()
   }
 
-  setViewport(width: number, height: number, dpr: number): void {
+  /** `glassDpr`: where the glass is drawn with more dots than the picture behind it */
+  setViewport(width: number, height: number, dpr: number, glassDpr = 0): void {
     this.width = width
     this.height = height
     this.dpr = dpr
+    this.glassDpr = glassDpr
     this.wake()
   }
 
@@ -1834,7 +1839,10 @@ export class Scene {
         0.006,
     )
 
-    this.room.size(W, H, Math.round(Math.min(this.dpr || 1, 1.5) * this.q * 20) / 20)
+    // a page on a phone is small, and its covers are looked at from close by
+    const most = this.glassDpr ? this.dpr : 1.5
+    const fine = Math.round(Math.min(this.dpr || 1, most) * this.q * 20) / 20
+    this.room.size(W, H, fine, this.q < 0.8 ? fine : Math.max(fine, this.glassDpr))
     if (this.heroNew) {
       this.room.coversDone()
       this.heroNew = false
@@ -1869,7 +1877,6 @@ export class Scene {
         uO: O,
         uStars: 0.8,
         uSheer: around ? 1 : 0,
-        uLean: around ? LEAN * view.w : 0,
         uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.look.brightness,
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
@@ -1894,6 +1901,7 @@ export class Scene {
       rim: [hor, lerp(0.62, 0.62 * Math.sqrt(view.k), page)],
       sprites,
       glass: this.glass(),
+      lens: this.glassDpr ? PHONE_LENS : LENS,
       hor,
       head: this.head,
       bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, 1 - 0.4 * page)) * this.show.v,

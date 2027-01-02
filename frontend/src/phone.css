@@ -54,9 +54,7 @@ html[data-phone] .night-drawer {
   bottom: var(--night-dock, 132px);
   translate: none;
   padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
-  background:
-    linear-gradient(color-mix(in oklab, var(--sky-2) 14%, transparent), transparent) top / 100% 260px no-repeat,
-    var(--ground);
+  background: none;
   visibility: hidden;
   opacity: 0;
   transition:
@@ -67,6 +65,10 @@ html[data-phone] .night-drawer[data-open] {
   visibility: visible;
   opacity: 1;
   transition: opacity 0.18s ease-out;
+}
+/* it stands in the same room as the pages: the one under it goes, the sky and the ground stay (Stage.setOver) */
+html[data-phone]:has(.night-drawer[data-open]) .night-main {
+  opacity: 0;
 }
 html[data-phone] .night-drawer > button {
   display: none;
@@ -102,8 +104,8 @@ html[data-phone] .tab-bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding-bottom: var(--safe-bottom);
-  background: color-mix(in oklab, var(--night-land) 90%, transparent);
-  box-shadow: inset 0 1px 0 var(--hair);
+  /* no edge: the ground runs on under the glass and sinks into the dark here */
+  background: linear-gradient(color-mix(in oklab, var(--night-land) 30%, transparent), color-mix(in oklab, var(--night-land) 86%, transparent) 34%);
   pointer-events: auto;
 }
 html[data-phone] .tab {
@@ -165,6 +167,8 @@ html[data-phone][data-keyboard] .night-float {
 /* the player as one slim line: cover, title, play, next */
 html[data-phone] .night-bar {
   height: 60px;
+  /* under it may lie the brightest cover there is */
+  text-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: "who tp";
   column-gap: 8px;
@@ -195,7 +199,7 @@ html[data-phone] .night-bar[data-idle] {
 html[data-phone] .night-idle small {
   display: block;
   font-size: 12px;
-  color: #a4a8b4;
+  color: var(--night-t2);
 }
 html[data-phone] .night-shuffle-all {
   display: block;
@@ -267,6 +271,16 @@ html[data-phone] .night-vol {
 }
 html[data-phone] .night-seek-bar {
   height: 44px;
+}
+/* a drop of the song's light on the groove (Wave.draw), large enough for a thumb to follow */
+html[data-phone][data-night-now] .night-seek-thumb {
+  width: 22px;
+  height: 22px;
+  margin: -11px;
+  background: linear-gradient(color-mix(in oklab, var(--night-lit), white 30%), var(--night-lit) 60%);
+  box-shadow:
+    0 2px 7px rgb(0 0 0 / 0.5),
+    0 0 14px color-mix(in oklab, var(--night-lit) 45%, transparent);
 }
 
 /* ---------- the song page ---------- */
