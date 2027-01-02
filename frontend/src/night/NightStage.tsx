@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react"
 import { phoneShape } from "@/lib/phone"
 import { stored } from "@/lib/storage"
+import { usePhoneStore } from "@/stores/phoneStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useSongStore } from "@/stores/songStore"
@@ -94,10 +95,13 @@ function followStores(scene: Scene): () => void {
   const offView = useSongStore.subscribe((s, was) => {
     if (s.view !== was.view) stage.expect(groundOf(s.view))
   })
+  // a press in the library first says which page comes, then closes it: heard the other way round, the old page would show
+  const offLibrary = usePhoneStore.subscribe((s) => queueMicrotask(() => stage.setOver(s.library && !!phoneShape())))
   return () => {
     offPlayer()
     offSettings()
     offView()
+    offLibrary()
   }
 }
 
